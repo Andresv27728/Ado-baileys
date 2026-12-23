@@ -66,3 +66,28 @@ test('_requestPairingCodeOnce sin número no llama a Baileys y devuelve null', a
   }
   assert.equal(await client._requestPairingCodeOnce(), null)
 })
+
+test('_requestPairingCodeOnce permite reintentar después de que Baileys rechaza la primera petición', async () => {
+  const client = new AdoClient({ authMode: 'pairing-code', phoneNumber: '34600111222' })
+  let calls = 0
+  client.sock = {
+    authState: { creds: { registered: false } },
+    requestPairingCode: async () => {
+      calls++
+      if (calls === 1) throw new Error('rate limit temporal')
+      return 'ABCD1234'
+    },
+  }
+
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    assert.equal(await client._requestPairingCodeOnce(), null)
+    assert.equal(client._pairingRequested, false)
+    assert.equal(await client._requestPairingCodeOnce(), 'ABCD1234')
+  } finally {
+    console.error = originalError
+  }
+  assert.equal(calls, 2)
+  assert.equal(client._pairingRequested, true)
+})

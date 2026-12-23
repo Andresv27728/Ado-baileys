@@ -43,7 +43,7 @@ const client = new AdoClient({
 await client.connect()
 ```
 
-En el primer arranque, la librería pide el código a WhatsApp, lo imprime en terminal y solo hay que teclearlo en el teléfono: WhatsApp → Dispositivos vinculados → Vincular con número. El código personalizado por defecto es **`12345678`** (sobreescribible con la opción `customPairingCode`, siempre de 8 caracteres). La petición se hace una sola vez y solo si la sesión aún no está registrada; las siguientes veces la sesión guardada se reutiliza sin código. También puedes pedir un código a demanda con `await client.requestPairingCode(phone)`.
+En el primer arranque, la librería pide el código a WhatsApp, lo imprime en terminal y solo hay que teclearlo en el teléfono: WhatsApp → Dispositivos vinculados → Vincular con número. El código personalizado por defecto es **`12345678`** (sobreescribible con la opción `customPairingCode`, siempre de 8 caracteres). La petición se hace solo si la sesión aún no está registrada; un error al pedirlo permite reintentar y una petición exitosa no se repite en ese socket. También puedes pedir un código a demanda con `await client.requestPairingCode(phone)`.
 
 ## API
 
@@ -54,9 +54,15 @@ En el primer arranque, la librería pide el código a WhatsApp, lo imprime en te
 - `client.registerInteractive(id, handler)` / `client.registerInteractiveHandler(handler)` — gestiona respuestas de botones rápidos y filas de lista. El handler recibe el mismo `ctx` con `ctx.interactive = { id, kind, displayText, params }` (`kind`: `button` | `list` | `native-flow`); el genérico debe devolver `true` si gestiona el id (útil para patrones tipo `ado:song:3`).
 - Envío interactivo desde cualquier handler: `ctx.sendReplyButtons({ body, footer?, header?, buttons: [{ id, text }] })` (máx. 10 botones, sin mezclar con CTA) y `ctx.sendList({ title, description, buttonText?, footer?, sections: [{ title, rows: [{ id, title, description? }] }] })`.
 - `client.on(event, handler)` — escucha eventos de Baileys (`connection.update`, `messages.upsert`, `creds.update`…); se puede llamar antes de conectar.
+- `client.onCall(handler)` — recibe updates entrantes `WACallEvent[]`. `client.rejectCall(callId, callFrom)` puede rechazar una llamada entrante y `client.createCallLink('audio' | 'video', event?, timeoutMs?)` solicita un enlace de invitación; crear un enlace no marca a un contacto.
 - `client.connect()` / `client.disconnect()` / `client.logout()`
 - Envío: `sendMessage`, `sendText`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `react(msg, emoji)`, `downloadMedia(message)`.
+- Canales/newsletters: `newsletterCreate`, `newsletterUpdate`, `newsletterSubscribers`, `newsletterMetadata`, `newsletterFollow`/`newsletterUnfollow`, `newsletterMute`/`newsletterUnmute`, `newsletterUpdateName`, `newsletterUpdateDescription`, `newsletterUpdatePicture`, `newsletterRemovePicture`, `newsletterReactMessage`, `newsletterFetchMessages`, `subscribeNewsletterUpdates`, `newsletterAdminCount`, `newsletterChangeOwner`, `newsletterDemote`, `newsletterDelete`. Cada método requiere `sock` conectado y delega a la llamada homónima documentada por Baileys; invocarlos puede cambiar el estado de una cuenta real.
 - Emparejamiento: `requestPairingCode(phone, customCode?)`, la utilidad `normalizePhoneNumber` y la constante `DEFAULT_PAIRING_CODE` (`'12345678'`).
+
+`connect()` concurrentes sobre la misma instancia comparten la operación en curso. Si se llama `disconnect()` durante el arranque, la creación pendiente del socket se cancela antes de que pueda quedar activa. Dentro del mismo proceso, Ado-baileys rechaza que dos instancias usen el mismo `authFolder`; cada cuenta debe tener su propia carpeta estable. La exclusividad no coordina procesos separados: nunca ejecutes dos procesos con la misma carpeta de auth, pues el mutex de `useMultiFileAuthState` es por proceso.
+
+`disconnect()` cancela reconexiones, cierra la conexión y conserva los archivos de sesión; es la operación para detener o reiniciar un bot sin volver a vincularlo. `logout()` es distinto: solicita cerrar la sesión vinculada en WhatsApp y debe usarse solo de forma explícita cuando se quiere desvincular la cuenta.
 
 ### Reconexión automática y errores
 
@@ -66,15 +72,29 @@ Ante un cierre, el cliente clasifica el código y actúa:
 |---|---|
 | 515 `restartRequired` | Reconexión inmediata (normal tras emparejar) |
 | 408, 428, 500, 503 | Reconexión con backoff exponencial y jitter |
-| 401 `loggedOut` | Parada: borra la sesión y empareja de nuevo |
+| 401 `loggedOut` | Parada: WhatsApp indica que la sesión ya no es válida; puede ser necesario vincular otra vez |
 | 403, 411 | Parada con alerta: reconectar no ayuda |
 | 440 `connectionReplaced` | Parada: hay otro proceso con la misma sesión |
 
-Ajustes con la opción `reconnect: { baseDelay, maxDelay, factor, maxAttempts, immediateDelay }` (`maxAttempts: 0` = sin límite). Callbacks opcionales: `onConnectionState` (`connecting`/`open`/`closed`/`reconnecting`/`fatal`), `onReconnect`, `onFatalError` y `onCommandError` (un comando que falla ya no tumba el proceso ni corta el lote de mensajes). `disconnect()` y `logout()` cancelan cualquier reconexión pendiente. Utilidades exportadas: `classifyDisconnect`, `computeBackoffDelay`, `getDisconnectStatusCode`, `isRetryableSendError`.
+Ajustes con la opción `reconnect: { baseDelay, maxDelay, factor, maxAttempts, immediateDelay }` (`maxAttempts: 0` = sin límite). Callbacks opcionales: `onConnectionState` (`connecting`/`open`/`closed`/`reconnecting`/`fatal`), `onReconnect`, `onFatalError` y `onCommandError` (un comando que falla ya no tumba el proceso ni corta el lote de mensajes). Los errores locales al leer auth o al inicializar sin un código transitorio conocido se notifican como fatales y no generan un bucle de reintentos; los archivos se conservan para diagnóstico. `disconnect()` y `logout()` cancelan cualquier reconexión pendiente. Utilidades exportadas: `classifyDisconnect`, `computeBackoffDelay`, `getDisconnectStatusCode`, `isRetryableSendError`.
 
 ### Utilidades (`src/message.js`)
 
-`getMessageText`, `getChatJid`, `getSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber`, `parseCommand`, `unwrapMessageContent`, `getInteractiveResponse` (extrae el id pulsado de un botón, una fila de lista o un native flow), `buildReplyButtonsMessage` y `buildListMessage` (payloads de Baileys listos para `sendMessage`). No dependen de Baileys y se pueden testear sin conexión: `npm test`.
+`getMessageText`, `getAIRichResponse`, `getAIRichResponseText`, `getChatJid`, `getSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber`, `parseCommand`, `unwrapMessageContent`, `getInteractiveResponse` (extrae el id pulsado de un botón, una fila de lista o un native flow), `buildReplyButtonsMessage`, `buildListMessage`, `buildInteractiveMessage` y `buildNativeFlowResponse` (payloads listos para `sendMessage`). Los helpers puros no requieren conexión; `npm test` usa además la definición protobuf instalada para el fixture AI Rich.
+
+### Formatos Rich verificados
+
+Baileys 7.3.0 declara en `AnyMessageContent` los formatos `interactive` (con exactamente uno de `nativeFlow` o `carousel`), `replyButtons`, `list`, `template` y `nativeFlowResponse`, además de contenido `poll` y `event`. `buildInteractiveMessage(options)` conserva la forma documentada de `nativeFlow` (incluidas CTA URL/call/copy, quick reply y single-select) o `carousel`; sus argumentos y medios quedan sujetos a los tipos y restricciones de Baileys. `buildNativeFlowResponse({ name, params?, paramsJson?, version?, body? })` crea la forma declarada para enviar una respuesta native flow. El constructor de comandos sigue ofreciendo solo `sendReplyButtons` y `sendList`; los demás se envían con `client.sendMessage(jid, payload)`.
+
+### Canales/newsletters
+
+La fachada expone delegaciones explícitas a los métodos de newsletter declarados en `baileys@7.3.0` y no los ejecuta por sí sola. Las pruebas verifican únicamente que nombre, argumentos y resultado de mock se deleguen correctamente; no prueban disponibilidad del servicio, permisos, aceptación por WhatsApp ni resultados con una cuenta.
+
+### Llamadas, AI Rich y A2UI: límites verificados
+
+Baileys 7.3.0 emite `call: WACallEvent[]`; el evento contiene updates como `offer`, `ringing`, `accept`, `reject`, `timeout` y `terminate`. La fachada expone `onCall` y la operación `rejectCall(callId, callFrom)` para una llamada entrante. También expone `createCallLink`, que pide al servidor un enlace de invitación de audio/vídeo; no inicia una llamada a un contacto. No se encontró una operación de marcado, aceptación o terminación saliente. Las pruebas son sintéticas/mock y no llaman al owner ni a una cuenta WhatsApp real.
+
+El protobuf de Baileys integra `proto.Message.richResponseMessage` (`IAIRichResponseMessage`). `getAIRichResponse` devuelve el payload entrante y `getAIRichResponseText` extrae sus submensajes textuales. Un test crea, codifica y decodifica un `proto.Message` sintético; esto valida el esquema y el parser, no una conversación real con Meta AI. `AnyMessageContent` no ofrece este campo para enviar, así que no se implementa un builder ni envío AI Rich. A2UI no aparece en el código inspeccionado: no se declara ni se infiere soporte A2UI a partir de AI Rich.
 
 ## Desarrollo
 

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { AdoClient } from '../src/client.js'
 import {
   classifyDisconnect,
@@ -131,4 +132,154 @@ test('disconnect marca cierre intencional y cancela la reconexión', async () =>
   assert.equal(client.sock, null)
   assert.equal(client.connectionState, 'closed')
   assert.equal(client._reconnectAttempt, 0)
+})
+
+function fakeAuthState() {
+  return {
+    state: { creds: { registered: false }, keys: {} },
+    saveCreds: async () => {},
+  }
+}
+
+function fakeSocket() {
+  return {
+    ev: new EventEmitter(),
+    end: async () => {},
+    logout: async () => {},
+    requestPairingCode: async () => 'ABCD1234',
+  }
+}
+
+function testClientOptions(authFolder, extra = {}) {
+  return {
+    authFolder,
+    authStateFactory: async () => fakeAuthState(),
+    versionFetcher: async () => ({ version: [2, 3000, 1] }),
+    socketFactory: () => fakeSocket(),
+    keyStoreFactory: (keys) => keys,
+    ...extra,
+  }
+}
+
+test('connect concurrentes comparten la promesa y disconnect cancela el arranque antes de crear socket', async () => {
+  let resolveAuth
+  let socketCreations = 0
+  const pendingAuth = new Promise((resolve) => { resolveAuth = resolve })
+  const client = new AdoClient(testClientOptions('/tmp/ado-baileys-connect-race', {
+    authStateFactory: () => pendingAuth,
+    socketFactory: () => { socketCreations++; return fakeSocket() },
+  }))
+
+  const first = client.connect()
+  const second = client.connect()
+  assert.strictEqual(first, second, 'ambas llamadas reciben exactamente la misma promesa')
+  const stopping = client.disconnect()
+  resolveAuth(fakeAuthState())
+
+  assert.equal(await first, null)
+  await stopping
+  assert.equal(socketCreations, 0, 'no crea un socket después de la cancelación')
+  assert.equal(client.sock, null)
+  assert.equal(client._authLockHeld, false)
+})
+
+test('connect conserva la misma promesa mientras el socket ya fue creado pero la conexión sigue inicializando', async () => {
+  let client, reentrantPromise
+  client = new AdoClient(testClientOptions('/tmp/ado-baileys-connect-in-flight', {
+    socketFactory: () => {
+      const socket = fakeSocket()
+      const originalOn = socket.ev.on.bind(socket.ev)
+      socket.ev.on = (event, handler) => {
+        originalOn(event, handler)
+        if (event === 'connection.update') reentrantPromise = client.connect()
+        return socket.ev
+      }
+      return socket
+    },
+  }))
+  const first = client.connect()
+  await first
+  assert.strictEqual(reentrantPromise, first)
+  await client.disconnect()
+})
+
+test('un authFolder no puede ser usado por dos AdoClient del mismo proceso', async () => {
+  const folder = '/tmp/ado-baileys-shared-auth-lock'
+  const first = new AdoClient(testClientOptions(folder))
+  const second = new AdoClient(testClientOptions(folder))
+  await first.connect()
+  await assert.rejects(second.connect(), /ya está en uso por otro AdoClient/)
+  await first.disconnect()
+  await second.connect()
+  await second.disconnect()
+})
+
+test('socket cerrado se invalida y una caída transitoria crea una nueva conexión', async () => {
+  const sockets = []
+  const client = new AdoClient(testClientOptions('/tmp/ado-baileys-reconnect-socket', {
+    reconnect: { baseDelay: 5, maxDelay: 5, immediateDelay: 1 },
+    onReconnect: () => {},
+    socketFactory: () => {
+      const socket = fakeSocket()
+      sockets.push(socket)
+      return socket
+    },
+  }))
+
+  await client.connect()
+  const closedSocket = client.sock
+  closedSocket.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: boom(503) } })
+  assert.equal(client.sock, null, 'el socket cerrado deja de estar referenciado')
+  closedSocket.ev.emit('connection.update', { connection: 'open' })
+  assert.equal(client.connectionState, 'reconnecting', 'un evento tardío no puede marcar open al cliente nuevo')
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(sockets.length, 2, 'se crea otro socket al reintentar')
+  assert.notStrictEqual(client.sock, closedSocket)
+  await client.disconnect()
+})
+
+test('un cierre fatal de socket no reintenta y descarta la referencia obsoleta', async () => {
+  let sockets = 0
+  let fatal = null
+  const client = new AdoClient(testClientOptions('/tmp/ado-baileys-fatal-socket', {
+    onFatalError: (classification) => { fatal = classification },
+    socketFactory: () => { sockets++; return fakeSocket() },
+  }))
+
+  await client.connect()
+  const closedSocket = client.sock
+  closedSocket.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: boom(401) } })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(client.sock, null)
+  assert.equal(sockets, 1)
+  assert.equal(client._reconnectTimer, null)
+  assert.equal(fatal?.statusCode, 401)
+  await client.disconnect()
+})
+
+test('fallo fatal durante la inicialización no agenda reconexión', async () => {
+  let fatal = null
+  const client = new AdoClient(testClientOptions('/tmp/ado-baileys-fatal-startup', {
+    authStateFactory: async () => { throw boom(401) },
+    onFatalError: (classification) => { fatal = classification },
+  }))
+
+  await assert.rejects(client.connect())
+  assert.equal(fatal?.statusCode, 401)
+  assert.equal(client._reconnectTimer, null)
+  assert.equal(client._authLockHeld, false)
+})
+
+test('error local de auth sin status transitorio se detiene sin bucle ni borrar la sesión', async () => {
+  let fatal = null
+  const client = new AdoClient(testClientOptions('/tmp/ado-baileys-corrupt-auth', {
+    authStateFactory: async () => { throw new Error('auth file corrupt') },
+    onFatalError: (classification) => { fatal = classification },
+  }))
+
+  await assert.rejects(client.connect(), /auth file corrupt/)
+  assert.equal(fatal?.action, 'stop')
+  assert.match(fatal?.message ?? '', /sin borrar la sesión/)
+  assert.equal(client._reconnectTimer, null)
+  assert.equal(client._authLockHeld, false)
 })

@@ -25,7 +25,25 @@ export function getMessageText(message) {
   const listId = content.listResponseMessage?.singleSelectReply?.selectedRowId
   if (listId) return listId
 
-  return ''
+  // AI Rich Response puede incluir texto en submensajes protobuf; el objeto completo
+  // sigue disponible para que el consumidor inspeccione metadata y partes no textuales.
+  return getAIRichResponseText(content)
+}
+
+/** Devuelve el payload `richResponseMessage` entrante de proto.Message, o null. */
+export function getAIRichResponse(message) {
+  const content = unwrapMessageContent(message)
+  return content.richResponseMessage ?? null
+}
+
+/** Extrae y concatena las partes textuales de AI Rich Response; no interpreta UI/A2UI. */
+export function getAIRichResponseText(message) {
+  const rich = getAIRichResponse(message)
+  if (!Array.isArray(rich?.submessages)) return ''
+  return rich.submessages
+    .map((part) => typeof part?.messageText === 'string' ? part.messageText : '')
+    .filter((text) => text.trim().length > 0)
+    .join('\n')
 }
 
 /** JID del chat donde ocurrió el mensaje. */
@@ -193,4 +211,20 @@ export function buildListMessage({ title, description, buttonText = 'Ver opcione
       })),
     })),
   }
+}
+
+/** Envuelve opciones nativas documentadas de Baileys (nativeFlow o carousel, exactamente una). */
+export function buildInteractiveMessage(options = {}) {
+  const hasNativeFlow = options.nativeFlow !== undefined
+  const hasCarousel = options.carousel !== undefined
+  if (hasNativeFlow === hasCarousel) {
+    throw new TypeError('buildInteractiveMessage: especifica exactamente uno de nativeFlow o carousel')
+  }
+  return { interactive: { ...options } }
+}
+
+/** Payload de respuesta interactiva nativa admitido por AnyMessageContent. */
+export function buildNativeFlowResponse(options = {}) {
+  if (!options.name) throw new TypeError('buildNativeFlowResponse: hace falta name')
+  return { nativeFlowResponse: { ...options } }
 }

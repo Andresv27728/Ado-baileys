@@ -5,7 +5,7 @@
  * - 515 restartRequired: reconectar enseguida (normal tras emparejar).
  * - 408 / 428 / 500 / 503: reconectar con backoff (la sesión sigue válida).
  * - 440 connectionReplaced: parar, hay otro proceso con la misma sesión.
- * - 401 loggedOut: parar, borrar sesión y emparejar de nuevo.
+ * - 401 loggedOut: parar y revisar el emparejamiento; no borrar auth local.
  * - 403 forbidden / 411 multideviceMismatch: parar y alertar a una persona.
  *
  * Este módulo es puro (sin importar `baileys`) para poder testearlo sin conexión.
@@ -76,7 +76,7 @@ export function classifyDisconnect(input) {
 
   if (FATAL_STATUS_CODES.has(statusCode)) {
     const hints = {
-      401: 'Sesión cerrada (loggedOut): borra la sesión y empareja de nuevo.',
+      401: 'WhatsApp marcó la sesión como cerrada (loggedOut): puede requerir nuevo emparejamiento; no se borran los archivos locales automáticamente.',
       403: 'Prohibido (forbidden): revisa la cuenta; reconectar no ayuda.',
       411: 'Multidispositivo no coincidente (411): revisa la cuenta; reconectar no ayuda.',
       440: 'Conexión reemplazada (440): hay otro proceso con la misma sesión. Para este y localiza el otro.',

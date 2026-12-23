@@ -2,9 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getMessageText,
+  getAIRichResponse,
+  getAIRichResponseText,
   getInteractiveResponse,
   buildReplyButtonsMessage,
   buildListMessage,
+  buildInteractiveMessage,
+  buildNativeFlowResponse,
   getChatJid,
   getSenderJid,
   isGroupMessage,
@@ -13,6 +17,7 @@ import {
   parseCommand,
 } from '../src/message.js'
 import { CommandRegistry } from '../src/commands.js'
+import { proto } from 'baileys'
 
 test('getMessageText lee conversación y texto extendido', () => {
   assert.equal(getMessageText({ conversation: 'hola' }), 'hola')
@@ -25,6 +30,24 @@ test('getMessageText desenvuelve efímeros y lee captions', () => {
   assert.equal(getMessageText({ imageMessage: { caption: 'foto' } }), 'foto')
   assert.equal(getMessageText({}), '')
   assert.equal(getMessageText(undefined), '')
+})
+
+test('fixture protobuf sintético lee AI Rich Response entrante sin afirmar envío a Meta AI', () => {
+  const synthetic = proto.Message.create({
+    richResponseMessage: {
+      messageType: proto.AIRichResponseMessageType.AI_RICH_RESPONSE_TYPE_STANDARD,
+      submessages: [
+        { messageType: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_TEXT, messageText: 'Respuesta sintética de Ado.' },
+        { messageType: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_TEXT, messageText: 'Segundo párrafo.' },
+      ],
+    },
+  })
+  const decoded = proto.Message.decode(proto.Message.encode(synthetic).finish())
+
+  assert.equal(getAIRichResponse(decoded).submessages.length, 2)
+  assert.equal(getAIRichResponseText(decoded), 'Respuesta sintética de Ado.\nSegundo párrafo.')
+  assert.equal(getMessageText({ ephemeralMessage: { message: decoded } }), 'Respuesta sintética de Ado.\nSegundo párrafo.')
+  assert.equal(getAIRichResponse({ conversation: 'texto normal' }), null)
 })
 
 test('jids y tipos de chat', () => {
@@ -117,6 +140,24 @@ test('buildReplyButtonsMessage y buildListMessage arman payloads interactivos', 
   assert.equal(list.title, 'Elige')
   assert.deepEqual(list.sections[0].rows[0], { id: 'r1', title: 'Uno', description: 'Primero' })
   assert.throws(() => buildListMessage({ title: 'x', sections: [] }), TypeError)
+})
+
+test('builders rich conservan nativeFlow, carousel y respuesta documentados', () => {
+  const nativeFlow = buildInteractiveMessage({
+    body: 'Visita',
+    nativeFlow: { buttons: [{ type: 'cta_url', text: 'Abrir', url: 'https://example.test' }] },
+  })
+  assert.deepEqual(nativeFlow.interactive.nativeFlow.buttons[0], {
+    type: 'cta_url', text: 'Abrir', url: 'https://example.test',
+  })
+  const carousel = buildInteractiveMessage({ carousel: { cards: [{ header: { image: { url: 'card.jpg' } }, buttons: [] }] } })
+  assert.equal(carousel.interactive.carousel.cards.length, 1)
+  assert.throws(() => buildInteractiveMessage({}), TypeError)
+  assert.throws(() => buildInteractiveMessage({ nativeFlow: {}, carousel: {} }), TypeError)
+  assert.deepEqual(buildNativeFlowResponse({ name: 'galaxy_message', params: { id: 'x' } }), {
+    nativeFlowResponse: { name: 'galaxy_message', params: { id: 'x' } },
+  })
+  assert.throws(() => buildNativeFlowResponse({}), TypeError)
 })
 
 test('CommandRegistry enruta respuestas interactivas por id y por handler genérico', async () => {

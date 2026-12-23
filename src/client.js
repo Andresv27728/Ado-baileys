@@ -6,6 +6,7 @@ import makeWASocket, {
 } from 'baileys'
 import Pino from 'pino'
 import qrcode from 'qrcode-terminal'
+import { resolve as resolvePath } from 'node:path'
 import { CommandRegistry } from './commands.js'
 import {
   classifyDisconnect,
@@ -13,6 +14,10 @@ import {
   getDisconnectStatusCode,
   isRetryableSendError,
 } from './reconnect.js'
+
+// `useMultiFileAuthState` solo coordina escrituras dentro del mismo proceso.
+// Evita que dos instancias AdoClient de este proceso compartan la misma sesión.
+const activeAuthFolders = new Map()
 
 /**
  * Cliente base sobre Baileys 7.3.0.
@@ -81,6 +86,11 @@ export class AdoClient {
 
     this.logger = options.logger ?? Pino({ level: options.logLevel ?? 'silent' })
     this.commands = options.commands ?? new CommandRegistry({ prefix: this.prefix })
+    // Factories inyectables: permiten pruebas deterministas sin WhatsApp real.
+    this._authStateFactory = options.authStateFactory ?? useMultiFileAuthState
+    this._versionFetcher = options.versionFetcher ?? fetchLatestBaileysVersion
+    this._socketFactory = options.socketFactory ?? makeWASocket
+    this._keyStoreFactory = options.keyStoreFactory ?? makeCacheableSignalKeyStore
 
     this.sock = null
     this.creds = null
@@ -92,6 +102,12 @@ export class AdoClient {
     this._reconnectTimer = null
     this._connecting = false
     this._pairingRequested = false
+    this._pairingPromise = null
+    this._connectPromise = null
+    this._disconnectPromise = null
+    this._lifecycleGeneration = 0
+    this._authFolderKey = resolvePath(this.authFolder)
+    this._authLockHeld = false
   }
 
   registerCommand(name, handler, meta) {
@@ -129,6 +145,7 @@ export class AdoClient {
   _notifyFatal(classification) {
     this._setConnectionState('fatal', { classification })
     this.logger.error({ classification }, classification.message)
+    this._releaseAuthFolder()
     if (this.onFatalError) {
       try {
         this.onFatalError(classification)
@@ -145,46 +162,117 @@ export class AdoClient {
     return this
   }
 
-  async connect() {
-    if (this.sock || this._connecting) return this.sock
-    this._connecting = true
-    this._intentionalClose = false
-    this._setConnectionState('connecting')
+  /** Registra el evento entrante `call` de Baileys; no inicia llamadas. */
+  onCall(handler) {
+    return this.on('call', handler)
+  }
+
+  /** Rechaza una llamada entrante por sus identificadores; no inicia ni acepta llamadas. */
+  async rejectCall(callId, callFrom) {
+    return this._requireSock().rejectCall(callId, callFrom)
+  }
+
+  /** Crea un enlace de invitación de audio/vídeo; no marca a un contacto. */
+  async createCallLink(type, event, timeoutMs) {
+    return this._requireSock().createCallLink(type, event, timeoutMs)
+  }
+
+  connect() {
+    if (this._disconnectPromise) {
+      return this._disconnectPromise.then(() => this.connect())
+    }
+    if (this._connectPromise) return this._connectPromise
+    if (this.sock) return Promise.resolve(this.sock)
 
     try {
-      const { state, saveCreds } = await useMultiFileAuthState(this.authFolder)
+      this._acquireAuthFolder()
+    } catch (error) {
+      return Promise.reject(error)
+    }
+
+    this._intentionalClose = false
+    const generation = ++this._lifecycleGeneration
+    this._connecting = true
+    this._setConnectionState('connecting')
+
+    const promise = this._connect(generation)
+    this._connectPromise = promise
+    promise.then(
+      () => this._clearConnectPromise(promise),
+      () => this._clearConnectPromise(promise),
+    )
+    return promise
+  }
+
+  _clearConnectPromise(promise) {
+    if (this._connectPromise !== promise) return
+    this._connectPromise = null
+    this._connecting = false
+  }
+
+  _acquireAuthFolder() {
+    const owner = activeAuthFolders.get(this._authFolderKey)
+    if (owner && owner !== this) {
+      throw new Error(`La carpeta de sesión ya está en uso por otro AdoClient en este proceso: ${this._authFolderKey}`)
+    }
+    activeAuthFolders.set(this._authFolderKey, this)
+    this._authLockHeld = true
+  }
+
+  _releaseAuthFolder() {
+    if (activeAuthFolders.get(this._authFolderKey) === this) {
+      activeAuthFolders.delete(this._authFolderKey)
+    }
+    this._authLockHeld = false
+  }
+
+  _isCancelled(generation) {
+    return this._intentionalClose || generation !== this._lifecycleGeneration
+  }
+
+  async _connect(generation) {
+    let socket = null
+    let setupStage = 'auth'
+    try {
+      const { state, saveCreds } = await this._authStateFactory(this.authFolder)
+      if (this._isCancelled(generation)) return null
       this.creds = state.creds
       this.saveCreds = saveCreds
+      setupStage = 'socket'
 
       // Baileys 7.x: fetchLatestBaileysVersion() → { version, isLatest }
       // (en 6.x devolvía el array directamente). Se aceptan ambas formas y,
       // si no hay red para consultarla, se usa una versión conocida.
       let version = FALLBACK_WA_VERSION
       try {
-        const latest = await fetchLatestBaileysVersion()
+        const latest = await this._versionFetcher()
         const candidate = Array.isArray(latest) ? latest : latest?.version
         if (Array.isArray(candidate) && candidate.length >= 3) version = candidate
       } catch {
         // Sin red: se queda FALLBACK_WA_VERSION y la conexión sigue.
       }
+      if (this._isCancelled(generation)) return null
 
-      this.sock = makeWASocket({
+      socket = this._socketFactory({
         version,
         logger: this.logger,
         auth: {
           creds: state.creds,
-          keys: makeCacheableSignalKeyStore(state.keys, this.logger),
+          keys: this._keyStoreFactory(state.keys, this.logger),
         },
         printQRInTerminal: false,
       })
+      this.sock = socket
+      this._pairingRequested = Boolean(state.creds?.registered)
 
       for (const [event, handler] of this._listeners) {
-        this.sock.ev.on(event, handler)
+        socket.ev.on(event, handler)
       }
 
-      this.sock.ev.on('creds.update', saveCreds)
+      socket.ev.on('creds.update', saveCreds)
 
-      this.sock.ev.on('connection.update', (update) => {
+      socket.ev.on('connection.update', (update) => {
+        if (this.sock !== socket) return
         const { connection, lastDisconnect, qr } = update
         if (qr) {
           if (this.authMode === 'pairing-code') {
@@ -201,12 +289,13 @@ export class AdoClient {
           this._setConnectionState('connecting')
         }
         if (connection === 'close') {
-          this._handleDisconnect(lastDisconnect)
+          this._handleDisconnect(lastDisconnect, socket)
         }
       })
 
       if (this.handleCommands) {
-        this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        socket.ev.on('messages.upsert', async ({ messages, type }) => {
+          if (this.sock !== socket) return
           if (type !== 'notify') return
           for (const msg of messages) {
             if (msg.key?.fromMe) continue
@@ -219,19 +308,31 @@ export class AdoClient {
         })
       }
 
-      return this.sock
+      return socket
     } catch (error) {
-      this.sock = null
-      this._setConnectionState('closed', { error })
-      this.logger.error(error, 'falló la conexión')
-      if (!this._intentionalClose && this.autoReconnect) {
-        this._scheduleReconnect(classifyDisconnect(error))
-      } else if (this.autoReconnect) {
-        this._notifyFatal(classifyDisconnect(error))
+      if (socket && this.sock === socket) {
+        this.sock = null
+        await Promise.resolve(socket.end?.(undefined)).catch(() => {})
+      }
+      if (!this._isCancelled(generation)) {
+        this._setConnectionState('closed', { error })
+        this.logger.error(error, 'falló la conexión')
+        const classification = classifyDisconnect(error)
+        const retryableStatus = [408, 428, 500, 503, 515].includes(classification.statusCode)
+        if (classification.action === 'stop' || setupStage === 'auth' || !retryableStatus) {
+          this._notifyFatal({
+            ...classification,
+            action: 'stop',
+            fatal: true,
+            message: `Falló la inicialización (${setupStage}): ${error?.message ?? 'error sin mensaje'}. Se detiene sin borrar la sesión ni reintentar automáticamente.`,
+          })
+        } else if (this.autoReconnect) {
+          this._scheduleReconnect(classification)
+        } else {
+          this._releaseAuthFolder()
+        }
       }
       throw error
-    } finally {
-      this._connecting = false
     }
   }
 
@@ -246,7 +347,9 @@ export class AdoClient {
     }
   }
 
-  _handleDisconnect(lastDisconnect) {
+  _handleDisconnect(lastDisconnect, socket = this.sock) {
+    if (socket && this.sock !== socket) return
+    if (socket) this.sock = null
     const classification = classifyDisconnect(lastDisconnect)
     this._setConnectionState('closed', { classification })
     this.logger.warn({ classification }, 'conexión cerrada')
@@ -254,6 +357,7 @@ export class AdoClient {
     if (this._intentionalClose) return
     if (!this.autoReconnect) {
       if (classification.fatal) this._notifyFatal(classification)
+      else this._releaseAuthFolder()
       return
     }
     if (classification.action === 'stop') {
@@ -270,22 +374,34 @@ export class AdoClient {
    */
   async _requestPairingCodeOnce() {
     if (this._pairingRequested) return null
-    if (this.sock?.authState?.creds?.registered) return null
-    this._pairingRequested = true
-    try {
-      if (!this.phoneNumber) {
-        throw new Error(
-          'Falta el número para el código de emparejamiento. Pásalo como phoneNumber / BOT_PHONE_NUMBER (con código de país, sin +).'
-        )
+    if (this._pairingPromise) return this._pairingPromise
+    const socket = this.sock
+    if (!socket || this.creds?.registered || socket.authState?.creds?.registered) return null
+
+    const request = (async () => {
+      try {
+        if (!this.phoneNumber) {
+          throw new Error(
+            'Falta el número para el código de emparejamiento. Pásalo como phoneNumber (con código de país, sin +).'
+          )
+        }
+        const code = await socket.requestPairingCode(this.phoneNumber, this.customPairingCode)
+        if (this.sock !== socket) return null
+        this._pairingRequested = true
+        console.log(`Código de emparejamiento: ${code}`)
+        console.log('En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular con número → introduce el código.')
+        return code
+      } catch (error) {
+        this.logger.error(error, 'WhatsApp rechazó la petición de código de emparejamiento')
+        console.error(`No se pudo obtener el código de emparejamiento: ${error.message}`)
+        return null
       }
-      const code = await this.sock.requestPairingCode(this.phoneNumber, this.customPairingCode)
-      console.log(`Código de emparejamiento: ${code}`)
-      console.log('En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular con número → introduce el código.')
-      return code
-    } catch (error) {
-      this.logger.error(error, 'WhatsApp rechazó la petición de código de emparejamiento')
-      console.error(`No se pudo obtener el código de emparejamiento: ${error.message}`)
-      return null
+    })()
+    this._pairingPromise = request
+    try {
+      return await request
+    } finally {
+      if (this._pairingPromise === request) this._pairingPromise = null
     }
   }
 
@@ -328,15 +444,11 @@ export class AdoClient {
 
     this._reconnectTimer = setTimeout(async () => {
       this._reconnectTimer = null
-      this.sock = null
       if (this._intentionalClose) return
       try {
         await this.connect()
       } catch (error) {
         this.logger.error(error, 'falló la reconexión')
-        if (!this._intentionalClose && this.autoReconnect) {
-          this._scheduleReconnect(classifyDisconnect(error))
-        }
       }
     }, delay)
     this._reconnectTimer.unref?.()
@@ -388,6 +500,27 @@ export class AdoClient {
     return this.sendMessage(jid, { sticker }, options)
   }
 
+  /** Los métodos siguientes son delegaciones a Baileys; requieren conexión y realizan acciones reales al invocarse. */
+  async newsletterCreate(name, description) { return this._requireSock().newsletterCreate(name, description) }
+  async newsletterUpdate(jid, updates) { return this._requireSock().newsletterUpdate(jid, updates) }
+  async newsletterSubscribers(jid) { return this._requireSock().newsletterSubscribers(jid) }
+  async newsletterMetadata(type, key) { return this._requireSock().newsletterMetadata(type, key) }
+  async newsletterFollow(jid) { return this._requireSock().newsletterFollow(jid) }
+  async newsletterUnfollow(jid) { return this._requireSock().newsletterUnfollow(jid) }
+  async newsletterMute(jid) { return this._requireSock().newsletterMute(jid) }
+  async newsletterUnmute(jid) { return this._requireSock().newsletterUnmute(jid) }
+  async newsletterUpdateName(jid, name) { return this._requireSock().newsletterUpdateName(jid, name) }
+  async newsletterUpdateDescription(jid, description) { return this._requireSock().newsletterUpdateDescription(jid, description) }
+  async newsletterUpdatePicture(jid, content) { return this._requireSock().newsletterUpdatePicture(jid, content) }
+  async newsletterRemovePicture(jid) { return this._requireSock().newsletterRemovePicture(jid) }
+  async newsletterReactMessage(jid, serverId, reaction) { return this._requireSock().newsletterReactMessage(jid, serverId, reaction) }
+  async newsletterFetchMessages(jid, count, since, after) { return this._requireSock().newsletterFetchMessages(jid, count, since, after) }
+  async subscribeNewsletterUpdates(jid) { return this._requireSock().subscribeNewsletterUpdates(jid) }
+  async newsletterAdminCount(jid) { return this._requireSock().newsletterAdminCount(jid) }
+  async newsletterChangeOwner(jid, newOwnerJid) { return this._requireSock().newsletterChangeOwner(jid, newOwnerJid) }
+  async newsletterDemote(jid, userJid) { return this._requireSock().newsletterDemote(jid, userJid) }
+  async newsletterDelete(jid) { return this._requireSock().newsletterDelete(jid) }
+
   /** Reacciona a un mensaje con un emoji. */
   async react(msg, emoji) {
     return this.sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } })
@@ -410,33 +543,41 @@ export class AdoClient {
     return Buffer.concat(chunks)
   }
 
-  async disconnect() {
+  disconnect() {
+    return this._close('end')
+  }
+
+  _close(method) {
+    if (this._disconnectPromise) return this._disconnectPromise
     this._intentionalClose = true
+    this._lifecycleGeneration++
     this._cancelReconnect()
-    try {
-      if (this.sock) await this.sock.end(undefined)
-    } catch (error) {
-      this.logger.error(error, 'error al desconectar')
-    } finally {
+    const pendingConnect = this._connectPromise
+    const operation = (async () => {
+      if (pendingConnect) await pendingConnect.catch(() => {})
+      const socket = this.sock
       this.sock = null
-      this._reconnectAttempt = 0
-      this._setConnectionState('closed')
-    }
+      try {
+        if (socket) await socket[method](...(method === 'end' ? [undefined] : []))
+      } catch (error) {
+        this.logger.error(error, method === 'end' ? 'error al desconectar' : 'error al cerrar sesión')
+      } finally {
+        this._releaseAuthFolder()
+        this._reconnectAttempt = 0
+        this._pairingRequested = false
+        this._setConnectionState('closed')
+      }
+    })()
+    const wrapped = operation.finally(() => {
+      if (this._disconnectPromise === wrapped) this._disconnectPromise = null
+    })
+    this._disconnectPromise = wrapped
+    return wrapped
   }
 
   /** Cierra sesión y borra el emparejamiento en el teléfono. */
-  async logout() {
-    this._intentionalClose = true
-    this._cancelReconnect()
-    try {
-      if (this.sock) await this.sock.logout()
-    } catch (error) {
-      this.logger.error(error, 'error al cerrar sesión')
-    } finally {
-      this.sock = null
-      this._reconnectAttempt = 0
-      this._setConnectionState('closed')
-    }
+  logout() {
+    return this._close('logout')
   }
 }
 

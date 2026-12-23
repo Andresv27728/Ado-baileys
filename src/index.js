@@ -10,10 +10,14 @@ export {
 } from './reconnect.js'
 export {
   getMessageText,
+  getAIRichResponse,
+  getAIRichResponseText,
   unwrapMessageContent,
   getInteractiveResponse,
   buildReplyButtonsMessage,
   buildListMessage,
+  buildInteractiveMessage,
+  buildNativeFlowResponse,
   getChatJid,
   getSenderJid,
   isGroupMessage,
