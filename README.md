@@ -54,7 +54,19 @@ En el primer arranque, la librería pide el código a WhatsApp, lo imprime en te
 - Envío: `sendMessage`, `sendText`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `react(msg, emoji)`, `downloadMedia(message)`.
 - Emparejamiento: `requestPairingCode(phone, customCode?)`, la utilidad `normalizePhoneNumber` y la constante `DEFAULT_PAIRING_CODE` (`'12345678'`).
 
-La reconexión es automática salvo cierre de sesión (401), que exige volver a emparejar.
+### Reconexión automática y errores
+
+Ante un cierre, el cliente clasifica el código y actúa:
+
+| Código | Acción |
+|---|---|
+| 515 `restartRequired` | Reconexión inmediata (normal tras emparejar) |
+| 408, 428, 500, 503 | Reconexión con backoff exponencial y jitter |
+| 401 `loggedOut` | Parada: borra la sesión y empareja de nuevo |
+| 403, 411 | Parada con alerta: reconectar no ayuda |
+| 440 `connectionReplaced` | Parada: hay otro proceso con la misma sesión |
+
+Ajustes con la opción `reconnect: { baseDelay, maxDelay, factor, maxAttempts, immediateDelay }` (`maxAttempts: 0` = sin límite). Callbacks opcionales: `onConnectionState` (`connecting`/`open`/`closed`/`reconnecting`/`fatal`), `onReconnect`, `onFatalError` y `onCommandError` (un comando que falla ya no tumba el proceso ni corta el lote de mensajes). `disconnect()` y `logout()` cancelan cualquier reconexión pendiente. Utilidades exportadas: `classifyDisconnect`, `computeBackoffDelay`, `getDisconnectStatusCode`, `isRetryableSendError`.
 
 ### Utilidades (`src/message.js`)
 

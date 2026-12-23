@@ -7,6 +7,12 @@ import makeWASocket, {
 import Pino from 'pino'
 import qrcode from 'qrcode-terminal'
 import { CommandRegistry } from './commands.js'
+import {
+  classifyDisconnect,
+  computeBackoffDelay,
+  getDisconnectStatusCode,
+  isRetryableSendError,
+} from './reconnect.js'
 
 /**
  * Cliente base sobre Baileys 7.3.0.
@@ -22,6 +28,11 @@ import { CommandRegistry } from './commands.js'
  * const client = new AdoClient({ authMode: 'pairing-code', phoneNumber: '34600111222' })
  * await client.connect()
  * ```
+ *
+ * Reconexión automática: ante un cierre, AdoClient clasifica el código
+ * (515 inmediato; 408/428/500/503 con backoff; 401/403/411/440 parada con
+ * alerta) y reintenta con espera exponencial. Callbacks opcionales:
+ * `onConnectionState`, `onReconnect`, `onFatalError`, `onCommandError`.
  */
 export class AdoClient {
   /**
@@ -34,7 +45,12 @@ export class AdoClient {
    * @param {string} [options.customPairingCode='12345678'] Código de 8 caracteres a medida.
    * @param {boolean} [options.printQR=true] Mostrar el QR en terminal (solo modo `qr`).
    * @param {boolean} [options.handleCommands=true] Ejecutar comandos ante mensajes entrantes.
-   * @param {boolean} [options.autoReconnect=true] Reconectar salvo logout (401).
+   * @param {boolean} [options.autoReconnect=true] Reconectar según la política por código de cierre.
+   * @param {object} [options.reconnect] Ajustes de reintento: `{ baseDelay, maxDelay, factor, maxAttempts, immediateDelay }`.
+   * @param {Function} [options.onConnectionState] `(state) => void` en cada cambio de estado.
+   * @param {Function} [options.onReconnect] `({ attempt, delay, classification }) => void` antes de reintentar.
+   * @param {Function} [options.onFatalError] `(classification) => void` cuando toca parar (401/403/411/440 o intentos agotados).
+   * @param {Function} [options.onCommandError] `(error, msg) => void` cuando un comando falla.
    */
   constructor(options = {}) {
     this.authFolder = options.authFolder ?? './auth_info'
@@ -51,6 +67,17 @@ export class AdoClient {
     this.printQR = options.printQR ?? true
     this.handleCommands = options.handleCommands ?? true
     this.autoReconnect = options.autoReconnect ?? true
+    this.reconnectOptions = {
+      baseDelay: options.reconnect?.baseDelay ?? 1000,
+      maxDelay: options.reconnect?.maxDelay ?? 30000,
+      factor: options.reconnect?.factor ?? 2,
+      maxAttempts: options.reconnect?.maxAttempts ?? 0,
+      immediateDelay: options.reconnect?.immediateDelay ?? 500,
+    }
+    this.onConnectionState = options.onConnectionState ?? null
+    this.onReconnect = options.onReconnect ?? null
+    this.onFatalError = options.onFatalError ?? null
+    this.onCommandError = options.onCommandError ?? null
 
     this.logger = options.logger ?? Pino({ level: options.logLevel ?? 'silent' })
     this.commands = options.commands ?? new CommandRegistry({ prefix: this.prefix })
@@ -58,6 +85,9 @@ export class AdoClient {
     this.sock = null
     this.creds = null
     this.saveCreds = null
+    this.connectionState = 'closed'
+    this._intentionalClose = false
+    this._reconnectAttempt = 0
     this._listeners = []
     this._reconnectTimer = null
     this._connecting = false
@@ -67,6 +97,29 @@ export class AdoClient {
   registerCommand(name, handler, meta) {
     this.commands.register(name, handler, meta)
     return this
+  }
+
+  _setConnectionState(state, detail = {}) {
+    this.connectionState = state
+    if (this.onConnectionState) {
+      try {
+        this.onConnectionState({ state, ...detail })
+      } catch (error) {
+        this.logger.error(error, 'falló onConnectionState')
+      }
+    }
+  }
+
+  _notifyFatal(classification) {
+    this._setConnectionState('fatal', { classification })
+    this.logger.error({ classification }, classification.message)
+    if (this.onFatalError) {
+      try {
+        this.onFatalError(classification)
+      } catch (error) {
+        this.logger.error(error, 'falló onFatalError')
+      }
+    }
   }
 
   /** Suscribe un listener a un evento de Baileys (`sock.ev.on`). Se puede llamar antes de conectar. */
@@ -79,6 +132,8 @@ export class AdoClient {
   async connect() {
     if (this.sock || this._connecting) return this.sock
     this._connecting = true
+    this._intentionalClose = false
+    this._setConnectionState('connecting')
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(this.authFolder)
@@ -112,11 +167,15 @@ export class AdoClient {
             qrcode.generate(qr, { small: true })
           }
         }
+        if (connection === 'open') {
+          this._reconnectAttempt = 0
+          this._setConnectionState('open')
+        }
+        if (connection === 'connecting') {
+          this._setConnectionState('connecting')
+        }
         if (connection === 'close') {
-          const statusCode = lastDisconnect?.error?.output?.statusCode
-          const loggedOut = statusCode === DisconnectReason.loggedOut
-          this.logger.info({ statusCode, loggedOut }, 'conexión cerrada')
-          if (this.autoReconnect && !loggedOut) this._scheduleReconnect()
+          this._handleDisconnect(lastDisconnect)
         }
       })
 
@@ -128,16 +187,54 @@ export class AdoClient {
             try {
               await this.commands.execute({ client: this, msg })
             } catch (error) {
-              this.logger.error(error, 'error en un comando')
+              this._handleCommandError(error, msg)
             }
           }
         })
       }
 
       return this.sock
+    } catch (error) {
+      this.sock = null
+      this._setConnectionState('closed', { error })
+      this.logger.error(error, 'falló la conexión')
+      if (!this._intentionalClose && this.autoReconnect) {
+        this._scheduleReconnect(classifyDisconnect(error))
+      } else if (this.autoReconnect) {
+        this._notifyFatal(classifyDisconnect(error))
+      }
+      throw error
     } finally {
       this._connecting = false
     }
+  }
+
+  _handleCommandError(error, msg) {
+    this.logger.error({ err: error, msgId: msg?.key?.id }, 'error en un comando')
+    if (this.onCommandError) {
+      try {
+        this.onCommandError(error, msg)
+      } catch (callbackError) {
+        this.logger.error(callbackError, 'falló onCommandError')
+      }
+    }
+  }
+
+  _handleDisconnect(lastDisconnect) {
+    const classification = classifyDisconnect(lastDisconnect)
+    this._setConnectionState('closed', { classification })
+    this.logger.warn({ classification }, 'conexión cerrada')
+
+    if (this._intentionalClose) return
+    if (!this.autoReconnect) {
+      if (classification.fatal) this._notifyFatal(classification)
+      return
+    }
+    if (classification.action === 'stop') {
+      this._notifyFatal(classification)
+      return
+    }
+    this._scheduleReconnect(classification)
   }
 
   /**
@@ -173,19 +270,58 @@ export class AdoClient {
     return this.sock.requestPairingCode(phone, customPairingCode ?? this.customPairingCode)
   }
 
-  _scheduleReconnect() {
+  _scheduleReconnect(classification = classifyDisconnect(undefined)) {
     if (this._reconnectTimer) return
+    if (this._intentionalClose) return
+
+    const { maxAttempts, immediateDelay, baseDelay, maxDelay, factor } = this.reconnectOptions
+    const attempt = this._reconnectAttempt
+    if (maxAttempts > 0 && attempt >= maxAttempts) {
+      this._notifyFatal({
+        ...classification,
+        action: 'stop',
+        fatal: true,
+        message: `Reconexión agotada tras ${maxAttempts} intentos.`,
+      })
+      return
+    }
+
+    const delay = classification.action === 'immediate'
+      ? immediateDelay
+      : computeBackoffDelay(attempt, { baseDelay, maxDelay, factor })
+    this._reconnectAttempt++
+    this._setConnectionState('reconnecting', { attempt: this._reconnectAttempt, delay, classification })
+    this.logger.info({ attempt: this._reconnectAttempt, delay, classification }, 'reconexión programada')
+    if (this.onReconnect) {
+      try {
+        this.onReconnect({ attempt: this._reconnectAttempt, delay, classification })
+      } catch (error) {
+        this.logger.error(error, 'falló onReconnect')
+      }
+    }
+
     this._reconnectTimer = setTimeout(async () => {
       this._reconnectTimer = null
       this.sock = null
+      if (this._intentionalClose) return
       try {
         await this.connect()
       } catch (error) {
         this.logger.error(error, 'falló la reconexión')
-        this._scheduleReconnect()
+        if (!this._intentionalClose && this.autoReconnect) {
+          this._scheduleReconnect(classifyDisconnect(error))
+        }
       }
-    }, 3000)
+    }, delay)
     this._reconnectTimer.unref?.()
+  }
+
+  /** Cancela una reconexión pendiente, si la hay. */
+  _cancelReconnect() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer)
+      this._reconnectTimer = null
+    }
   }
 
   _requireSock() {
@@ -194,7 +330,12 @@ export class AdoClient {
   }
 
   async sendMessage(jid, content, options = {}) {
-    return this._requireSock().sendMessage(jid, content, options)
+    try {
+      return await this._requireSock().sendMessage(jid, content, options)
+    } catch (error) {
+      this.logger.warn({ err: error, statusCode: getDisconnectStatusCode(error), retryable: isRetryableSendError(error) }, 'falló sendMessage')
+      throw error
+    }
   }
 
   async sendText(jid, text, options = {}) {
@@ -244,22 +385,32 @@ export class AdoClient {
   }
 
   async disconnect() {
-    if (this._reconnectTimer) {
-      clearTimeout(this._reconnectTimer)
-      this._reconnectTimer = null
+    this._intentionalClose = true
+    this._cancelReconnect()
+    try {
+      if (this.sock) await this.sock.end(undefined)
+    } catch (error) {
+      this.logger.error(error, 'error al desconectar')
+    } finally {
+      this.sock = null
+      this._reconnectAttempt = 0
+      this._setConnectionState('closed')
     }
-    if (this.sock) await this.sock.end(undefined)
-    this.sock = null
   }
 
   /** Cierra sesión y borra el emparejamiento en el teléfono. */
   async logout() {
-    if (this._reconnectTimer) {
-      clearTimeout(this._reconnectTimer)
-      this._reconnectTimer = null
+    this._intentionalClose = true
+    this._cancelReconnect()
+    try {
+      if (this.sock) await this.sock.logout()
+    } catch (error) {
+      this.logger.error(error, 'error al cerrar sesión')
+    } finally {
+      this.sock = null
+      this._reconnectAttempt = 0
+      this._setConnectionState('closed')
     }
-    if (this.sock) await this.sock.logout()
-    this.sock = null
   }
 }
 
@@ -275,4 +426,4 @@ export function normalizePhoneNumber(phone) {
 /** Código de emparejamiento personalizado por defecto (8 caracteres). */
 export const DEFAULT_PAIRING_CODE = '12345678'
 
-export { useMultiFileAuthState }
+export { useMultiFileAuthState, DisconnectReason }
