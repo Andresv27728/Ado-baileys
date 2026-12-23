@@ -1,0 +1,32 @@
+{
+  "name": "ado-baileys",
+  "version": "0.1.0",
+  "description": "Librería base sobre Baileys v7 para construir bots de WhatsApp: cliente, comandos y utilidades de mensajes",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "example": "node example/basic.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "baileys": "7.3.0",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "keywords": [
+    "whatsapp",
+    "baileys",
+    "bot",
+    "websocket"
+  ],
+  "license": "MIT"
+}
