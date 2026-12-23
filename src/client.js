@@ -156,7 +156,17 @@ export class AdoClient {
       this.creds = state.creds
       this.saveCreds = saveCreds
 
-      const [version] = await fetchLatestBaileysVersion()
+      // Baileys 7.x: fetchLatestBaileysVersion() → { version, isLatest }
+      // (en 6.x devolvía el array directamente). Se aceptan ambas formas y,
+      // si no hay red para consultarla, se usa una versión conocida.
+      let version = FALLBACK_WA_VERSION
+      try {
+        const latest = await fetchLatestBaileysVersion()
+        const candidate = Array.isArray(latest) ? latest : latest?.version
+        if (Array.isArray(candidate) && candidate.length >= 3) version = candidate
+      } catch {
+        // Sin red: se queda FALLBACK_WA_VERSION y la conexión sigue.
+      }
 
       this.sock = makeWASocket({
         version,
@@ -441,5 +451,11 @@ export function normalizePhoneNumber(phone) {
 
 /** Código de emparejamiento personalizado por defecto (8 caracteres). */
 export const DEFAULT_PAIRING_CODE = '12345678'
+
+/**
+ * Versión de WhatsApp Web de respaldo (Baileys 7.3.0) si no se puede
+ * consultar la última con `fetchLatestBaileysVersion()` (sin red).
+ */
+export const FALLBACK_WA_VERSION = [2, 3000, 1015901307]
 
 export { useMultiFileAuthState, DisconnectReason }
