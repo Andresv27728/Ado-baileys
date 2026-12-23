@@ -1,5 +1,7 @@
 # Ado-baileys
 
+> ⚠️ **En creación — no usar en producción.** Ado-baileys está en desarrollo activo y puede tener fallas; úsala bajo tu responsabilidad y asume que la API puede cambiar sin previo aviso.
+
 Librería base para construir bots de WhatsApp sobre [Baileys](https://github.com/WhiskeySockets/Baileys) 7.3.0. Envuelve `makeWASocket` con un cliente sencillo, un registro de comandos con prefijo y utilidades de mensajes, para que el bot solo tenga que definir comandos.
 
 Sin navegador ni Selenium: la conexión va directa por WebSocket a WhatsApp Web, igual que Baileys. Requiere Node.js 20 o posterior (o Bun 1.4.4+).
