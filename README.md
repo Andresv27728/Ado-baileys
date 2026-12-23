@@ -31,15 +31,28 @@ await client.connect()
 
 Escanea el QR que aparece en terminal con WhatsApp → Dispositivos vinculados. La sesión queda en `auth_info/`; en producción se recomienda SQLite o una base transaccional propia (ver la guía de producción de Baileys).
 
+### Conexión por código (sin QR)
+
+```js
+const client = new AdoClient({
+  authMode: 'pairing-code',
+  phoneNumber: '34600111222', // código de país + número, sin + ni espacios
+})
+await client.connect()
+```
+
+En el primer arranque, la librería pide el código a WhatsApp, lo imprime en terminal (`Código de emparejamiento: AB12-CD34`) y solo hay que teclearlo en el teléfono: WhatsApp → Dispositivos vinculados → Vincular con número. La petición se hace una sola vez y solo si la sesión aún no está registrada; las siguientes veces la sesión guardada se reutiliza sin código. También puedes pedir un código a demanda con `await client.requestPairingCode(phone)` y fijar uno a medida con `customPairingCode`.
+
 ## API
 
 ### `AdoClient`
 
-- `new AdoClient({ authFolder, prefix, logLevel, printQR, handleCommands, autoReconnect })`
+- `new AdoClient({ authFolder, prefix, logLevel, authMode, phoneNumber, customPairingCode, printQR, handleCommands, autoReconnect })` — `authMode: 'qr' | 'pairing-code'`.
 - `client.registerCommand(name, handler, { description, usage, aliases })` — registra un comando. El handler recibe `ctx` con `{ client, sock, msg, jid, sender, pushName, isGroup, command, args, text, reply(text), react(emoji) }`.
 - `client.on(event, handler)` — escucha eventos de Baileys (`connection.update`, `messages.upsert`, `creds.update`…); se puede llamar antes de conectar.
 - `client.connect()` / `client.disconnect()` / `client.logout()`
 - Envío: `sendMessage`, `sendText`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `react(msg, emoji)`, `downloadMedia(message)`.
+- Emparejamiento: `requestPairingCode(phone, customCode?)` y la utilidad `normalizePhoneNumber`.
 
 La reconexión es automática salvo cierre de sesión (401), que exige volver a emparejar.
 

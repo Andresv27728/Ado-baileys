@@ -16,6 +16,12 @@ import { CommandRegistry } from './commands.js'
  * client.registerCommand('ping', async (ctx) => ctx.reply('pong'))
  * await client.connect()
  * ```
+ *
+ * Conexión por código de emparejamiento (sin QR):
+ * ```js
+ * const client = new AdoClient({ authMode: 'pairing-code', phoneNumber: '34600111222' })
+ * await client.connect()
+ * ```
  */
 export class AdoClient {
   /**
@@ -23,13 +29,22 @@ export class AdoClient {
    * @param {string} [options.authFolder='./auth_info'] Carpeta de sesión (desarrollo).
    * @param {string} [options.prefix='!'] Prefijo de comandos.
    * @param {string} [options.logLevel='silent'] Nivel de pino.
-   * @param {boolean} [options.printQR=true] Mostrar el QR en terminal.
+   * @param {'qr'|'pairing-code'} [options.authMode='qr'] Método de emparejamiento inicial.
+   * @param {string} [options.phoneNumber] Número para pairing-code, con código de país y sin `+` (ej. `34600111222`).
+   * @param {string} [options.customPairingCode] Código de 8 caracteres a medida (opcional).
+   * @param {boolean} [options.printQR=true] Mostrar el QR en terminal (solo modo `qr`).
    * @param {boolean} [options.handleCommands=true] Ejecutar comandos ante mensajes entrantes.
    * @param {boolean} [options.autoReconnect=true] Reconectar salvo logout (401).
    */
   constructor(options = {}) {
     this.authFolder = options.authFolder ?? './auth_info'
     this.prefix = options.prefix ?? '!'
+    this.authMode = options.authMode ?? 'qr'
+    if (!['qr', 'pairing-code'].includes(this.authMode)) {
+      throw new TypeError(`authMode debe ser 'qr' o 'pairing-code', recibido: ${this.authMode}`)
+    }
+    this.phoneNumber = options.phoneNumber ? normalizePhoneNumber(options.phoneNumber) : null
+    this.customPairingCode = options.customPairingCode ?? undefined
     this.printQR = options.printQR ?? true
     this.handleCommands = options.handleCommands ?? true
     this.autoReconnect = options.autoReconnect ?? true
@@ -43,6 +58,7 @@ export class AdoClient {
     this._listeners = []
     this._reconnectTimer = null
     this._connecting = false
+    this._pairingRequested = false
   }
 
   registerCommand(name, handler, meta) {
@@ -86,8 +102,12 @@ export class AdoClient {
 
       this.sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update
-        if (qr && this.printQR) {
-          qrcode.generate(qr, { small: true })
+        if (qr) {
+          if (this.authMode === 'pairing-code') {
+            this._requestPairingCodeOnce()
+          } else if (this.printQR) {
+            qrcode.generate(qr, { small: true })
+          }
         }
         if (connection === 'close') {
           const statusCode = lastDisconnect?.error?.output?.statusCode
@@ -115,6 +135,39 @@ export class AdoClient {
     } finally {
       this._connecting = false
     }
+  }
+
+  /**
+   * Pide el código de emparejamiento una sola vez por proceso.
+   * Solo actúa si la sesión aún no está registrada (`creds.registered` falso).
+   * Muestra el código en terminal y lo devuelve; si falta el número, lo lanza como error.
+   */
+  async _requestPairingCodeOnce() {
+    if (this._pairingRequested) return null
+    if (this.sock?.authState?.creds?.registered) return null
+    this._pairingRequested = true
+    try {
+      if (!this.phoneNumber) {
+        throw new Error(
+          'Falta el número para el código de emparejamiento. Pásalo como phoneNumber / BOT_PHONE_NUMBER (con código de país, sin +).'
+        )
+      }
+      const code = await this.sock.requestPairingCode(this.phoneNumber, this.customPairingCode)
+      console.log(`Código de emparejamiento: ${code}`)
+      console.log('En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular con número → introduce el código.')
+      return code
+    } catch (error) {
+      this.logger.error(error, 'WhatsApp rechazó la petición de código de emparejamiento')
+      console.error(`No se pudo obtener el código de emparejamiento: ${error.message}`)
+      return null
+    }
+  }
+
+  /** Pide un código de emparejamiento a demanda. Devuelve el código de 8 caracteres. */
+  async requestPairingCode(phoneNumber, customPairingCode) {
+    this._requireSock()
+    const phone = normalizePhoneNumber(phoneNumber ?? this.phoneNumber)
+    return this.sock.requestPairingCode(phone, customPairingCode ?? this.customPairingCode)
   }
 
   _scheduleReconnect() {
@@ -205,6 +258,15 @@ export class AdoClient {
     if (this.sock) await this.sock.logout()
     this.sock = null
   }
+}
+
+/** Normaliza un teléfono a solo dígitos con código de país: `+34 600-111 222` -> `34600111222`. */
+export function normalizePhoneNumber(phone) {
+  const digits = String(phone ?? '').replace(/\D/g, '')
+  if (digits.length < 7) {
+    throw new TypeError(`Número de teléfono inválido: "${phone}". Usa código de país + número, sin espacios ni +.`)
+  }
+  return digits
 }
 
 export { useMultiFileAuthState }

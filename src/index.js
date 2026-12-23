@@ -1,4 +1,4 @@
-export { AdoClient } from './client.js'
+export { AdoClient, normalizePhoneNumber } from './client.js'
 export { CommandRegistry, parseCommand } from './commands.js'
 export {
   getMessageText,
