@@ -31,7 +31,7 @@ export class AdoClient {
    * @param {string} [options.logLevel='silent'] Nivel de pino.
    * @param {'qr'|'pairing-code'} [options.authMode='qr'] Método de emparejamiento inicial.
    * @param {string} [options.phoneNumber] Número para pairing-code, con código de país y sin `+` (ej. `34600111222`).
-   * @param {string} [options.customPairingCode] Código de 8 caracteres a medida (opcional).
+   * @param {string} [options.customPairingCode='12345678'] Código de 8 caracteres a medida.
    * @param {boolean} [options.printQR=true] Mostrar el QR en terminal (solo modo `qr`).
    * @param {boolean} [options.handleCommands=true] Ejecutar comandos ante mensajes entrantes.
    * @param {boolean} [options.autoReconnect=true] Reconectar salvo logout (401).
@@ -44,7 +44,10 @@ export class AdoClient {
       throw new TypeError(`authMode debe ser 'qr' o 'pairing-code', recibido: ${this.authMode}`)
     }
     this.phoneNumber = options.phoneNumber ? normalizePhoneNumber(options.phoneNumber) : null
-    this.customPairingCode = options.customPairingCode ?? undefined
+    this.customPairingCode = options.customPairingCode ?? DEFAULT_PAIRING_CODE
+    if (typeof this.customPairingCode !== 'string' || this.customPairingCode.length !== 8) {
+      throw new TypeError('customPairingCode debe tener exactamente 8 caracteres')
+    }
     this.printQR = options.printQR ?? true
     this.handleCommands = options.handleCommands ?? true
     this.autoReconnect = options.autoReconnect ?? true
@@ -268,5 +271,8 @@ export function normalizePhoneNumber(phone) {
   }
   return digits
 }
+
+/** Código de emparejamiento personalizado por defecto (8 caracteres). */
+export const DEFAULT_PAIRING_CODE = '12345678'
 
 export { useMultiFileAuthState }

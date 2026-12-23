@@ -41,7 +41,7 @@ const client = new AdoClient({
 await client.connect()
 ```
 
-En el primer arranque, la librería pide el código a WhatsApp, lo imprime en terminal (`Código de emparejamiento: AB12-CD34`) y solo hay que teclearlo en el teléfono: WhatsApp → Dispositivos vinculados → Vincular con número. La petición se hace una sola vez y solo si la sesión aún no está registrada; las siguientes veces la sesión guardada se reutiliza sin código. También puedes pedir un código a demanda con `await client.requestPairingCode(phone)` y fijar uno a medida con `customPairingCode`.
+En el primer arranque, la librería pide el código a WhatsApp, lo imprime en terminal y solo hay que teclearlo en el teléfono: WhatsApp → Dispositivos vinculados → Vincular con número. El código personalizado por defecto es **`12345678`** (sobreescribible con la opción `customPairingCode`, siempre de 8 caracteres). La petición se hace una sola vez y solo si la sesión aún no está registrada; las siguientes veces la sesión guardada se reutiliza sin código. También puedes pedir un código a demanda con `await client.requestPairingCode(phone)`.
 
 ## API
 
@@ -52,7 +52,7 @@ En el primer arranque, la librería pide el código a WhatsApp, lo imprime en te
 - `client.on(event, handler)` — escucha eventos de Baileys (`connection.update`, `messages.upsert`, `creds.update`…); se puede llamar antes de conectar.
 - `client.connect()` / `client.disconnect()` / `client.logout()`
 - Envío: `sendMessage`, `sendText`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `react(msg, emoji)`, `downloadMedia(message)`.
-- Emparejamiento: `requestPairingCode(phone, customCode?)` y la utilidad `normalizePhoneNumber`.
+- Emparejamiento: `requestPairingCode(phone, customCode?)`, la utilidad `normalizePhoneNumber` y la constante `DEFAULT_PAIRING_CODE` (`'12345678'`).
 
 La reconexión es automática salvo cierre de sesión (401), que exige volver a emparejar.
 

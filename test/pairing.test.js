@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AdoClient, normalizePhoneNumber } from '../src/client.js'
+import { AdoClient, DEFAULT_PAIRING_CODE, normalizePhoneNumber } from '../src/client.js'
 
 test('normalizePhoneNumber limpia + y espacios', () => {
   assert.equal(normalizePhoneNumber('+34 600-111 222'), '34600111222')
@@ -15,6 +15,21 @@ test('constructor valida authMode y normaliza el teléfono', () => {
   assert.equal(client.authMode, 'pairing-code')
   assert.equal(client.phoneNumber, '34600111222')
   assert.equal(client._pairingRequested, false)
+})
+
+test('el código personalizado por defecto es 12345678 y se valida a 8 caracteres', async () => {
+  assert.equal(DEFAULT_PAIRING_CODE, '12345678')
+  const client = new AdoClient({ authMode: 'pairing-code', phoneNumber: '34600111222' })
+  assert.equal(client.customPairingCode, '12345678')
+  assert.throws(() => new AdoClient({ customPairingCode: '123' }), TypeError)
+
+  let usedCode = null
+  client.sock = {
+    authState: { creds: { registered: false } },
+    requestPairingCode: async (phone, code) => { usedCode = code; return code },
+  }
+  assert.equal(await client._requestPairingCodeOnce(), '12345678')
+  assert.equal(usedCode, '12345678')
 })
 
 test('_requestPairingCodeOnce pide el código una sola vez y respeta sesiones registradas', async () => {
