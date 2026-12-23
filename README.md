@@ -49,6 +49,8 @@ En el primer arranque, la librería pide el código a WhatsApp, lo imprime en te
 
 - `new AdoClient({ authFolder, prefix, logLevel, authMode, phoneNumber, customPairingCode, printQR, handleCommands, autoReconnect })` — `authMode: 'qr' | 'pairing-code'`.
 - `client.registerCommand(name, handler, { description, usage, aliases })` — registra un comando. El handler recibe `ctx` con `{ client, sock, msg, jid, sender, pushName, isGroup, command, args, text, reply(text), react(emoji) }`.
+- `client.registerInteractive(id, handler)` / `client.registerInteractiveHandler(handler)` — gestiona respuestas de botones rápidos y filas de lista. El handler recibe el mismo `ctx` con `ctx.interactive = { id, kind, displayText, params }` (`kind`: `button` | `list` | `native-flow`); el genérico debe devolver `true` si gestiona el id (útil para patrones tipo `ado:song:3`).
+- Envío interactivo desde cualquier handler: `ctx.sendReplyButtons({ body, footer?, header?, buttons: [{ id, text }] })` (máx. 10 botones, sin mezclar con CTA) y `ctx.sendList({ title, description, buttonText?, footer?, sections: [{ title, rows: [{ id, title, description? }] }] })`.
 - `client.on(event, handler)` — escucha eventos de Baileys (`connection.update`, `messages.upsert`, `creds.update`…); se puede llamar antes de conectar.
 - `client.connect()` / `client.disconnect()` / `client.logout()`
 - Envío: `sendMessage`, `sendText`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `react(msg, emoji)`, `downloadMedia(message)`.
@@ -70,7 +72,7 @@ Ajustes con la opción `reconnect: { baseDelay, maxDelay, factor, maxAttempts, i
 
 ### Utilidades (`src/message.js`)
 
-`getMessageText`, `getChatJid`, `getSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber` y `parseCommand`. No dependen de Baileys y se pueden testear sin conexión: `npm test`.
+`getMessageText`, `getChatJid`, `getSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber`, `parseCommand`, `unwrapMessageContent`, `getInteractiveResponse` (extrae el id pulsado de un botón, una fila de lista o un native flow), `buildReplyButtonsMessage` y `buildListMessage` (payloads de Baileys listos para `sendMessage`). No dependen de Baileys y se pueden testear sin conexión: `npm test`.
 
 ## Desarrollo
 

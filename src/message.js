@@ -8,13 +8,7 @@ export function getMessageText(message) {
   if (!message) return ''
 
   // Desenvuelve mensajes efímeros / con vista única / de documento con caption.
-  const content =
-    message.ephemeralMessage?.message ??
-    message.viewOnceMessage?.message ??
-    message.viewOnceMessageV2?.message ??
-    message.viewOnceMessageV2Extension?.message ??
-    message.documentWithCaptionMessage?.message ??
-    message
+  const content = unwrapMessageContent(message)
 
   if (typeof content.conversation === 'string') return content.conversation
   if (content.extendedTextMessage?.text) return content.extendedTextMessage.text
@@ -83,5 +77,120 @@ export function parseCommand(text, prefix = '!') {
     /** Texto completo tras el comando, sin recortar comillas internas. */
     text: args.join(' '),
     raw: trimmed,
+  }
+}
+
+/** Desenvuelve un mensaje (efímero, vista única, documento con caption…). */
+export function unwrapMessageContent(message) {
+  if (!message) return {}
+  return (
+    message.ephemeralMessage?.message ??
+    message.viewOnceMessage?.message ??
+    message.viewOnceMessageV2?.message ??
+    message.viewOnceMessageV2Extension?.message ??
+    message.documentWithCaptionMessage?.message ??
+    message
+  )
+}
+
+/**
+ * Extrae la respuesta interactiva de un mensaje, si la hay.
+ * Devuelve `{ id, kind, displayText?, params? }` o `null`:
+ * - `kind: 'button'` → botón rápido (`selectedButtonId`) o de template (`selectedId`)
+ * - `kind: 'list'` → fila de lista (`selectedRowId`)
+ * - `kind: 'native-flow'` → `nativeFlowResponseMessage` (paramsJson ya parseado)
+ */
+export function getInteractiveResponse(message) {
+  const content = unwrapMessageContent(message)
+
+  const buttonId = content.buttonsResponseMessage?.selectedButtonId
+  if (buttonId) {
+    return {
+      id: buttonId,
+      kind: 'button',
+      displayText: content.buttonsResponseMessage.selectedDisplayText ?? '',
+    }
+  }
+
+  const templateId = content.templateButtonReplyMessage?.selectedId
+  if (templateId) {
+    return {
+      id: templateId,
+      kind: 'button',
+      displayText: content.templateButtonReplyMessage.selectedDisplayText ?? '',
+    }
+  }
+
+  const rowId = content.listResponseMessage?.singleSelectReply?.selectedRowId
+  if (rowId) {
+    return { id: rowId, kind: 'list', displayText: '' }
+  }
+
+  const flow = content.interactiveResponseMessage?.nativeFlowResponseMessage
+  if (flow) {
+    let params = null
+    if (flow.paramsJson) {
+      try {
+        params = JSON.parse(flow.paramsJson)
+      } catch {
+        params = null
+      }
+    }
+    return {
+      id: params?.id ?? '',
+      kind: 'native-flow',
+      displayText: params?.display_text ?? '',
+      params,
+    }
+  }
+
+  return null
+}
+
+/**
+ * Construye el contenido de un mensaje con botones de respuesta rápida.
+ * Baileys/WhatsApp Web limita los botones rápidos a 10 y no admite mezclarlos con CTA.
+ * `buttons`: `[{ id, text }]` (ids cortos y estables, sin espacios).
+ */
+export function buildReplyButtonsMessage({ body, footer, header, buttons } = {}) {
+  if (!Array.isArray(buttons) || buttons.length === 0) {
+    throw new TypeError('buildReplyButtonsMessage: hace falta al menos un botón')
+  }
+  if (buttons.length > 10) {
+    throw new TypeError('buildReplyButtonsMessage: máximo 10 botones de respuesta rápida')
+  }
+  return {
+    interactive: {
+      body: body ?? '',
+      ...(footer ? { footer } : {}),
+      ...(header ? { header } : {}),
+      nativeFlow: {
+        buttons: buttons.map((b) => ({ type: 'quick_reply', id: String(b.id), text: String(b.text) })),
+      },
+    },
+  }
+}
+
+/**
+ * Construye el contenido de un mensaje de lista (`listMessage`), visible en todos los clientes.
+ * `sections`: `[{ title, rows: [{ id, title, description? }] }]`.
+ */
+export function buildListMessage({ title, description, buttonText = 'Ver opciones', footer, sections } = {}) {
+  if (!Array.isArray(sections) || sections.length === 0) {
+    throw new TypeError('buildListMessage: hace falta al menos una sección')
+  }
+  return {
+    title: title ?? '',
+    description: description ?? '',
+    buttonText,
+    ...(footer ? { footer } : {}),
+    sections: sections.map((section) => ({
+      title: section.title ?? '',
+      rows: (section.rows ?? []).map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        ...(row.description ? { description: String(row.description) } : {}),
+      })),
+    })),
   }
 }

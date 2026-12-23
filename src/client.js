@@ -99,6 +99,22 @@ export class AdoClient {
     return this
   }
 
+  /** Registra un handler para una respuesta interactiva concreta (id de botón rápido o de fila de lista). */
+  registerInteractive(id, handler) {
+    this.commands.registerInteractive(id, handler)
+    return this
+  }
+
+  /**
+   * Registra un handler genérico de respuestas interactivas (botones/listas).
+   * Recibe `ctx` con `ctx.interactive = { id, kind, displayText, params }`;
+   * debe devolver `true` si gestiona la respuesta.
+   */
+  registerInteractiveHandler(handler) {
+    this.commands.registerInteractiveHandler(handler)
+    return this
+  }
+
   _setConnectionState(state, detail = {}) {
     this.connectionState = state
     if (this.onConnectionState) {

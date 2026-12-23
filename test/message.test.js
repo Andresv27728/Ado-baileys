@@ -2,6 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getMessageText,
+  getInteractiveResponse,
+  buildReplyButtonsMessage,
+  buildListMessage,
   getChatJid,
   getSenderJid,
   isGroupMessage,
@@ -68,4 +71,86 @@ test('CommandRegistry registra, busca por alias y ejecuta', async () => {
 
   const plain = await registry.execute({ client: fakeClient, msg: { key: msg.key, message: { conversation: 'hola' } } })
   assert.equal(plain, false)
+})
+
+test('getInteractiveResponse lee botón, template, lista y native flow', () => {
+  assert.deepEqual(
+    getInteractiveResponse({ buttonsResponseMessage: { selectedButtonId: 'b1', selectedDisplayText: 'Hola' } }),
+    { id: 'b1', kind: 'button', displayText: 'Hola' }
+  )
+  assert.equal(
+    getInteractiveResponse({ templateButtonReplyMessage: { selectedId: 't1' } }).id,
+    't1'
+  )
+  assert.deepEqual(
+    getInteractiveResponse({ listResponseMessage: { singleSelectReply: { selectedRowId: 'r3' } } }),
+    { id: 'r3', kind: 'list', displayText: '' }
+  )
+  const flow = getInteractiveResponse({
+    interactiveResponseMessage: {
+      nativeFlowResponseMessage: { paramsJson: JSON.stringify({ id: 'n1', display_text: 'Sí' }) },
+    },
+  })
+  assert.equal(flow.id, 'n1')
+  assert.equal(flow.kind, 'native-flow')
+  assert.equal(getInteractiveResponse({ conversation: 'hola' }), null)
+})
+
+test('buildReplyButtonsMessage y buildListMessage arman payloads interactivos', () => {
+  const buttons = buildReplyButtonsMessage({
+    body: '¿Qué quieres?',
+    buttons: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }],
+  })
+  assert.equal(buttons.interactive.nativeFlow.buttons.length, 2)
+  assert.deepEqual(buttons.interactive.nativeFlow.buttons[0], { type: 'quick_reply', id: 'a', text: 'A' })
+  assert.throws(() => buildReplyButtonsMessage({ body: 'x', buttons: [] }), TypeError)
+  assert.throws(
+    () => buildReplyButtonsMessage({ body: 'x', buttons: Array.from({ length: 11 }, (_, i) => ({ id: String(i), text: 'x' })) }),
+    TypeError
+  )
+
+  const list = buildListMessage({
+    title: 'Elige',
+    description: 'Opciones',
+    sections: [{ title: 'Sección', rows: [{ id: 'r1', title: 'Uno', description: 'Primero' }] }],
+  })
+  assert.equal(list.title, 'Elige')
+  assert.deepEqual(list.sections[0].rows[0], { id: 'r1', title: 'Uno', description: 'Primero' })
+  assert.throws(() => buildListMessage({ title: 'x', sections: [] }), TypeError)
+})
+
+test('CommandRegistry enruta respuestas interactivas por id y por handler genérico', async () => {
+  const registry = new CommandRegistry({ prefix: '!' })
+  registry.registerInteractive('exacto', async (ctx) => ctx.reply(`exacto:${ctx.interactive.kind}`))
+  registry.registerInteractiveHandler(async (ctx) => {
+    if (ctx.interactive.id.startsWith('ado:')) {
+      await ctx.reply(`genérico:${ctx.interactive.id}`)
+      return true
+    }
+    return false
+  })
+
+  const sent = []
+  const fakeClient = { sendMessage: async (jid, content) => { sent.push(content.text) } }
+  const baseKey = { remoteJid: '34600@s.whatsapp.net', fromMe: false, id: '1' }
+
+  const byButton = await registry.execute({
+    client: fakeClient,
+    msg: { key: baseKey, message: { buttonsResponseMessage: { selectedButtonId: 'exacto' } } },
+  })
+  assert.equal(byButton, true)
+  assert.equal(sent.at(-1), 'exacto:button')
+
+  const byList = await registry.execute({
+    client: fakeClient,
+    msg: { key: baseKey, message: { listResponseMessage: { singleSelectReply: { selectedRowId: 'ado:song:3' } } } },
+  })
+  assert.equal(byList, true)
+  assert.equal(sent.at(-1), 'genérico:ado:song:3')
+
+  const unknown = await registry.execute({
+    client: fakeClient,
+    msg: { key: baseKey, message: { buttonsResponseMessage: { selectedButtonId: 'otro' } } },
+  })
+  assert.equal(unknown, false)
 })
