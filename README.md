@@ -90,6 +90,27 @@ Baileys 7.3.0 declara en `AnyMessageContent` los formatos `interactive` (con exa
 
 La fachada expone delegaciones explícitas a los métodos de newsletter declarados en `baileys@7.3.0` y no los ejecuta por sí sola. Las pruebas verifican únicamente que nombre, argumentos y resultado de mock se deleguen correctamente; no prueban disponibilidad del servicio, permisos, aceptación por WhatsApp ni resultados con una cuenta.
 
+### Funciones adicionales de Baileys 7.3.0
+
+`AdoClient` también expone delegaciones directas —con el mismo nombre y argumentos que Baileys— para:
+
+- **Grupos:** `groupMetadata`, `groupCreate`, `groupLeave`, `groupUpdateSubject`, `groupUpdateDescription`, `groupParticipantsUpdate`, `groupRequestParticipantsList`, `groupRequestParticipantsUpdate`, `groupInviteCode`, `groupRevokeInvite`, `groupAcceptInvite`, `groupGetInviteInfo`, `groupToggleEphemeral`, `groupSettingUpdate`, `groupMemberAddMode`, `groupJoinApprovalMode` y `groupFetchAllParticipating`.
+- **Comunidades:** `communityMetadata`, `communityCreate`, `communityCreateGroup`, `communityLeave`, `communityUpdateSubject`, `communityLinkGroup`, `communityUnlinkGroup`, `communityFetchLinkedGroups`, `communityRequestParticipantsList`, `communityRequestParticipantsUpdate`, `communityParticipantsUpdate`, `communityUpdateDescription`, `communityInviteCode`, `communityRevokeInvite`, `communityAcceptInvite`, `communityGetInviteInfo`, `communityToggleEphemeral`, `communitySettingUpdate`, `communityMemberAddMode`, `communityJoinApprovalMode` y `communityFetchAllParticipating`.
+- **Perfil y negocio:** `profilePictureUrl`, `updateProfilePicture`, `removeProfilePicture`, `updateProfileStatus`, `updateProfileName` y `getBusinessProfile`.
+- **Privacidad y bloqueos:** `fetchPrivacySettings`, `updateLastSeenPrivacy`, `updateOnlinePrivacy`, `updateProfilePicturePrivacy`, `updateStatusPrivacy`, `updateReadReceiptsPrivacy`, `updateGroupsAddPrivacy`, `updateDefaultDisappearingMode`, `updateDisableLinkPreviewsPrivacy`, `updateCallPrivacy`, `updateMessagesPrivacy`, `fetchBlocklist` y `updateBlockStatus`.
+- **Contactos, presencia y nombres de usuario:** `onWhatsApp`, `fetchStatus`, `fetchDisappearingDuration`, `presenceSubscribe`, `sendPresenceUpdate`, `getUsername`, `setUsername`, `removeUsername`, `checkUsernameAvailability`, `resolveUsername` y `fetchUsernames`.
+- **Chats y límites informativos:** `chatModify`, `star`, `fetchAccountReachoutTimelock` y `fetchNewChatMessageCap`.
+
+Ejemplo de consultas sin mutación:
+
+```js
+const group = await client.groupMetadata('120363000000000000@g.us')
+const privacy = await client.fetchPrivacySettings(true)
+const availability = await client.checkUsernameAvailability('ado_bot')
+```
+
+Todos requieren una conexión activa. Los métodos de creación, salida, administración de participantes, invitaciones, perfil, privacidad, bloqueo, nombre de usuario, presencia y modificación/estrella de chats pueden cambiar datos o ajustes reales cuando se invocan; Ado-baileys no los ejecuta automáticamente ni garantiza permisos o aceptación del servidor. Las pruebas usan sockets falsos y validan solo la delegación y los argumentos; no hacen llamadas a WhatsApp.
+
 ### Llamadas, AI Rich y A2UI: límites verificados
 
 Baileys 7.3.0 emite `call: WACallEvent[]`; el evento contiene updates como `offer`, `ringing`, `accept`, `reject`, `timeout` y `terminate`. La fachada expone `onCall` y la operación `rejectCall(callId, callFrom)` para una llamada entrante. También expone `createCallLink`, que pide al servidor un enlace de invitación de audio/vídeo; no inicia una llamada a un contacto. No se encontró una operación de marcado, aceptación o terminación saliente. Las pruebas son sintéticas/mock y no llaman al owner ni a una cuenta WhatsApp real.

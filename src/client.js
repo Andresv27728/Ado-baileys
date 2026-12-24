@@ -521,6 +521,89 @@ export class AdoClient {
   async newsletterDemote(jid, userJid) { return this._requireSock().newsletterDemote(jid, userJid) }
   async newsletterDelete(jid) { return this._requireSock().newsletterDelete(jid) }
 
+  /**
+   * Delegaciones públicas a Baileys 7.3.0. No actúan hasta invocarse; las
+   * operaciones mutadoras cambian datos o ajustes de una cuenta/grupo real.
+   */
+  async groupMetadata(jid) { return this._requireSock().groupMetadata(jid) }
+  async groupCreate(subject, participants, options) { return this._requireSock().groupCreate(subject, participants, options) }
+  async groupLeave(id) { return this._requireSock().groupLeave(id) }
+  async groupUpdateSubject(jid, subject) { return this._requireSock().groupUpdateSubject(jid, subject) }
+  async groupUpdateDescription(jid, description) { return this._requireSock().groupUpdateDescription(jid, description) }
+  async groupParticipantsUpdate(jid, participants, action) { return this._requireSock().groupParticipantsUpdate(jid, participants, action) }
+  async groupRequestParticipantsList(jid) { return this._requireSock().groupRequestParticipantsList(jid) }
+  async groupRequestParticipantsUpdate(jid, participants, action) { return this._requireSock().groupRequestParticipantsUpdate(jid, participants, action) }
+  async groupInviteCode(jid) { return this._requireSock().groupInviteCode(jid) }
+  async groupRevokeInvite(jid) { return this._requireSock().groupRevokeInvite(jid) }
+  async groupAcceptInvite(code) { return this._requireSock().groupAcceptInvite(code) }
+  async groupGetInviteInfo(code) { return this._requireSock().groupGetInviteInfo(code) }
+  async groupToggleEphemeral(jid, ephemeralExpiration) { return this._requireSock().groupToggleEphemeral(jid, ephemeralExpiration) }
+  async groupSettingUpdate(jid, setting) { return this._requireSock().groupSettingUpdate(jid, setting) }
+  async groupMemberAddMode(jid, mode) { return this._requireSock().groupMemberAddMode(jid, mode) }
+  async groupJoinApprovalMode(jid, mode) { return this._requireSock().groupJoinApprovalMode(jid, mode) }
+  async groupFetchAllParticipating() { return this._requireSock().groupFetchAllParticipating() }
+
+  async communityMetadata(jid) { return this._requireSock().communityMetadata(jid) }
+  async communityCreate(subject, description) { return this._requireSock().communityCreate(subject, description) }
+  async communityCreateGroup(subject, participants, parentCommunityJid) { return this._requireSock().communityCreateGroup(subject, participants, parentCommunityJid) }
+  async communityLeave(id) { return this._requireSock().communityLeave(id) }
+  async communityUpdateSubject(jid, subject) { return this._requireSock().communityUpdateSubject(jid, subject) }
+  async communityLinkGroup(groupJid, parentCommunityJid) { return this._requireSock().communityLinkGroup(groupJid, parentCommunityJid) }
+  async communityUnlinkGroup(groupJid, parentCommunityJid) { return this._requireSock().communityUnlinkGroup(groupJid, parentCommunityJid) }
+  async communityFetchLinkedGroups(jid) { return this._requireSock().communityFetchLinkedGroups(jid) }
+  async communityRequestParticipantsList(jid) { return this._requireSock().communityRequestParticipantsList(jid) }
+  async communityRequestParticipantsUpdate(jid, participants, action) { return this._requireSock().communityRequestParticipantsUpdate(jid, participants, action) }
+  async communityParticipantsUpdate(jid, participants, action) { return this._requireSock().communityParticipantsUpdate(jid, participants, action) }
+  async communityUpdateDescription(jid, description) { return this._requireSock().communityUpdateDescription(jid, description) }
+  async communityInviteCode(jid) { return this._requireSock().communityInviteCode(jid) }
+  async communityRevokeInvite(jid) { return this._requireSock().communityRevokeInvite(jid) }
+  async communityAcceptInvite(code) { return this._requireSock().communityAcceptInvite(code) }
+  async communityGetInviteInfo(code) { return this._requireSock().communityGetInviteInfo(code) }
+  async communityToggleEphemeral(jid, ephemeralExpiration) { return this._requireSock().communityToggleEphemeral(jid, ephemeralExpiration) }
+  async communitySettingUpdate(jid, setting) { return this._requireSock().communitySettingUpdate(jid, setting) }
+  async communityMemberAddMode(jid, mode) { return this._requireSock().communityMemberAddMode(jid, mode) }
+  async communityJoinApprovalMode(jid, mode) { return this._requireSock().communityJoinApprovalMode(jid, mode) }
+  async communityFetchAllParticipating() { return this._requireSock().communityFetchAllParticipating() }
+
+  async profilePictureUrl(jid, type, timeoutMs) { return this._requireSock().profilePictureUrl(jid, type, timeoutMs) }
+  async updateProfilePicture(jid, content, dimensions) { return this._requireSock().updateProfilePicture(jid, content, dimensions) }
+  async removeProfilePicture(jid) { return this._requireSock().removeProfilePicture(jid) }
+  async updateProfileStatus(status) { return this._requireSock().updateProfileStatus(status) }
+  async updateProfileName(name) { return this._requireSock().updateProfileName(name) }
+  async getBusinessProfile(jid) { return this._requireSock().getBusinessProfile(jid) }
+
+  async fetchPrivacySettings(force) { return this._requireSock().fetchPrivacySettings(force) }
+  async updateLastSeenPrivacy(value) { return this._requireSock().updateLastSeenPrivacy(value) }
+  async updateOnlinePrivacy(value) { return this._requireSock().updateOnlinePrivacy(value) }
+  async updateProfilePicturePrivacy(value) { return this._requireSock().updateProfilePicturePrivacy(value) }
+  async updateStatusPrivacy(value) { return this._requireSock().updateStatusPrivacy(value) }
+  async updateReadReceiptsPrivacy(value) { return this._requireSock().updateReadReceiptsPrivacy(value) }
+  async updateGroupsAddPrivacy(value) { return this._requireSock().updateGroupsAddPrivacy(value) }
+  async updateDefaultDisappearingMode(duration) { return this._requireSock().updateDefaultDisappearingMode(duration) }
+  async updateDisableLinkPreviewsPrivacy(disabled) { return this._requireSock().updateDisableLinkPreviewsPrivacy(disabled) }
+  async updateCallPrivacy(value) { return this._requireSock().updateCallPrivacy(value) }
+  async updateMessagesPrivacy(value) { return this._requireSock().updateMessagesPrivacy(value) }
+
+  async fetchBlocklist() { return this._requireSock().fetchBlocklist() }
+  async updateBlockStatus(jid, action) { return this._requireSock().updateBlockStatus(jid, action) }
+  async onWhatsApp(...phoneNumbers) { return this._requireSock().onWhatsApp(...phoneNumbers) }
+  async fetchStatus(...jids) { return this._requireSock().fetchStatus(...jids) }
+  async fetchDisappearingDuration(...jids) { return this._requireSock().fetchDisappearingDuration(...jids) }
+  async presenceSubscribe(jid) { return this._requireSock().presenceSubscribe(jid) }
+  async sendPresenceUpdate(type, jid) { return this._requireSock().sendPresenceUpdate(type, jid) }
+
+  async getUsername() { return this._requireSock().getUsername() }
+  async setUsername(username) { return this._requireSock().setUsername(username) }
+  async removeUsername() { return this._requireSock().removeUsername() }
+  async checkUsernameAvailability(username) { return this._requireSock().checkUsernameAvailability(username) }
+  async resolveUsername(username, options) { return this._requireSock().resolveUsername(username, options) }
+  async fetchUsernames(...jids) { return this._requireSock().fetchUsernames(...jids) }
+
+  async chatModify(modification, jid) { return this._requireSock().chatModify(modification, jid) }
+  async star(jid, messages, starred) { return this._requireSock().star(jid, messages, starred) }
+  async fetchAccountReachoutTimelock() { return this._requireSock().fetchAccountReachoutTimelock() }
+  async fetchNewChatMessageCap() { return this._requireSock().fetchNewChatMessageCap() }
+
   /** Reacciona a un mensaje con un emoji. */
   async react(msg, emoji) {
     return this.sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } })
