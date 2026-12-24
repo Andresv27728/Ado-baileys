@@ -19,6 +19,22 @@ import {
 // Evita que dos instancias AdoClient de este proceso compartan la misma sesión.
 const activeAuthFolders = new Map()
 
+function getStickerMessageContent(messageInfo) {
+  let content = messageInfo?.message ?? messageInfo
+  for (let depth = 0; content && depth < 5; depth += 1) {
+    if (content.stickerMessage) return content.stickerMessage
+    if (content.lottieStickerMessage?.message?.stickerMessage) {
+      return content.lottieStickerMessage.message.stickerMessage
+    }
+    content = content.ephemeralMessage?.message
+      ?? content.viewOnceMessage?.message
+      ?? content.viewOnceMessageV2?.message
+      ?? content.viewOnceMessageV2Extension?.message
+      ?? content.documentWithCaptionMessage?.message
+  }
+  return null
+}
+
 /**
  * Cliente base sobre Baileys 7.3.0.
  *
@@ -500,6 +516,20 @@ export class AdoClient {
     return this.sendMessage(jid, { sticker }, options)
   }
 
+  /** Descarga un sticker citado y lo reenvía con sendMessage; no construye payloads relay internos. */
+  async sendStickerFromMessage(jid, quotedMessage, options = {}) {
+    const stickerMessage = getStickerMessageContent(quotedMessage)
+    if (!stickerMessage) throw new Error('El mensaje citado no contiene un sticker compatible')
+    const buffer = await this.downloadMedia({ stickerMessage })
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new Error('No se pudo descargar el sticker citado')
+    }
+
+    const sendOptions = { ...options }
+    if (sendOptions.quoted === undefined && quotedMessage?.key) sendOptions.quoted = quotedMessage
+    return this.sendSticker(jid, buffer, sendOptions)
+  }
+
   /** Los métodos siguientes son delegaciones a Baileys; requieren conexión y realizan acciones reales al invocarse. */
   async newsletterCreate(name, description) { return this._requireSock().newsletterCreate(name, description) }
   async newsletterUpdate(jid, updates) { return this._requireSock().newsletterUpdate(jid, updates) }
@@ -609,18 +639,20 @@ export class AdoClient {
     return this.sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } })
   }
 
-  /** Descarga la media de un mensaje (imagen/vídeo/audio/documento) como Buffer. */
+  /** Descarga media de un mensaje de Baileys (contenido o WebMessageInfo) como Buffer. */
   async downloadMedia(message) {
-    const { downloadContentFromMessage } = await import('baileys')
-    const mediaType =
-      message.imageMessage ? 'image'
-      : message.videoMessage ? 'video'
-      : message.audioMessage ? 'audio'
-      : message.documentMessage ? 'document'
-      : message.stickerMessage ? 'sticker'
+    const content = message?.message ?? message
+    const media = content?.imageMessage ? ['image', content.imageMessage]
+      : content?.videoMessage ? ['video', content.videoMessage]
+      : content?.audioMessage ? ['audio', content.audioMessage]
+      : content?.documentMessage ? ['document', content.documentMessage]
+      : content?.stickerMessage ? ['sticker', content.stickerMessage]
       : null
-    if (!mediaType) throw new Error('El mensaje no contiene media descargable')
-    const stream = await downloadContentFromMessage(message, mediaType)
+    if (!media) throw new Error('El mensaje no contiene media descargable')
+    const [mediaType, mediaContent] = media
+    const downloadContentFromMessage = this._downloadContentFromMessage
+      ?? (await import('baileys')).downloadContentFromMessage
+    const stream = await downloadContentFromMessage(mediaContent, mediaType)
     const chunks = []
     for await (const chunk of stream) chunks.push(chunk)
     return Buffer.concat(chunks)

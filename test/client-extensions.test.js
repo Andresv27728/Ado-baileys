@@ -38,6 +38,66 @@ test('métodos newsletter delegan método y argumentos exactos a sock falso', as
   assert.deepEqual(calls, Object.entries(newsletterMethods).map(([name, args]) => ({ name, args })))
 })
 
+test('sendStickerFromMessage descarga un sticker citado y lo reenvía como media normal', async () => {
+  const client = new AdoClient({ autoReconnect: false })
+  const stickerBytes = Buffer.from('sticker-fixture')
+  const quotedMessage = {
+    key: { remoteJid: 'grupo@g.us', id: 'sticker-1', fromMe: false, participant: 'user@s.whatsapp.net' },
+    message: { stickerMessage: { mimetype: 'image/webp', isAnimated: false } },
+  }
+  const customOptions = { messageId: 'test-option' }
+  const downloads = []
+  const sends = []
+  client.downloadMedia = async (message) => {
+    downloads.push(message)
+    return stickerBytes
+  }
+  client.sendSticker = async (...args) => {
+    sends.push(args)
+    return { key: { id: 'sent-sticker' } }
+  }
+
+  const result = await client.sendStickerFromMessage('grupo@g.us', quotedMessage, customOptions)
+
+  assert.deepEqual(downloads, [{ stickerMessage: quotedMessage.message.stickerMessage }])
+  assert.equal(sends.length, 1)
+  assert.equal(sends[0][0], 'grupo@g.us')
+  assert.equal(sends[0][1], stickerBytes)
+  assert.deepEqual(sends[0][2], { ...customOptions, quoted: quotedMessage })
+  assert.deepEqual(result, { key: { id: 'sent-sticker' } })
+})
+
+test('sendStickerFromMessage falla antes de descargar si el mensaje no contiene sticker', async () => {
+  const client = new AdoClient({ autoReconnect: false })
+  let downloads = 0
+  client.downloadMedia = async () => { downloads += 1 }
+  await assert.rejects(
+    client.sendStickerFromMessage('grupo@g.us', { message: { imageMessage: {} } }),
+    /no contiene un sticker compatible/,
+  )
+  assert.equal(downloads, 0)
+})
+
+test('downloadMedia pasa el nodo multimedia, no el contenedor, a downloadContentFromMessage', async () => {
+  const client = new AdoClient({ autoReconnect: false })
+  const stickerNode = { mediaKey: Buffer.from('key'), directPath: '/media/sticker' }
+  const calls = []
+  client._downloadContentFromMessage = async (...args) => {
+    calls.push(args)
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('sticker-')
+        yield Buffer.from('bytes')
+      },
+    }
+  }
+
+  const result = await client.downloadMedia({ message: { stickerMessage: stickerNode } })
+
+  assert.deepEqual(calls, [[stickerNode, 'sticker']])
+  assert.equal(result.toString(), 'sticker-bytes')
+})
+
 test('onCall solo registra y entrega payload sintético del evento entrante', () => {
   const client = new AdoClient({ autoReconnect: false })
   const registrations = []
