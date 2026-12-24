@@ -50,7 +50,7 @@ En el primer arranque, la librería pide el código a WhatsApp, lo imprime en te
 ### `AdoClient`
 
 - `new AdoClient({ authFolder, prefix, logLevel, authMode, phoneNumber, customPairingCode, printQR, handleCommands, autoReconnect })` — `authMode: 'qr' | 'pairing-code'`.
-- `client.registerCommand(name, handler, { description, usage, aliases })` — registra un comando. El handler recibe `ctx` con `{ client, sock, msg, jid, sender, pushName, isGroup, command, args, text, reply(text), react(emoji) }`.
+- `client.registerCommand(name, handler, { description, usage, aliases })` — registra un comando. El handler recibe `ctx` con `{ client, sock, msg, jid, sender, senderJid, pushName, isGroup, command, args, text, reply(text), react(emoji) }`. `ctx.sender` usa el JID telefónico (PN) si existe un JID alternativo o un mapeo LID↔PN de Baileys; `ctx.senderJid` conserva el remitente original del mensaje.
 - `client.registerInteractive(id, handler)` / `client.registerInteractiveHandler(handler)` — gestiona respuestas de botones rápidos y filas de lista. El handler recibe el mismo `ctx` con `ctx.interactive = { id, kind, displayText, params }` (`kind`: `button` | `list` | `native-flow`); el genérico debe devolver `true` si gestiona el id (útil para patrones tipo `ado:song:3`).
 - Envío interactivo desde cualquier handler: `ctx.sendReplyButtons({ body, footer?, header?, buttons: [{ id, text }] })` (máx. 10 botones, sin mezclar con CTA) y `ctx.sendList({ title, description, buttonText?, footer?, sections: [{ title, rows: [{ id, title, description? }] }] })`.
 - `client.on(event, handler)` — escucha eventos de Baileys (`connection.update`, `messages.upsert`, `creds.update`…); se puede llamar antes de conectar.
@@ -80,7 +80,7 @@ Ajustes con la opción `reconnect: { baseDelay, maxDelay, factor, maxAttempts, i
 
 ### Utilidades (`src/message.js`)
 
-`getMessageText`, `getAIRichResponse`, `getAIRichResponseText`, `getChatJid`, `getSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber`, `parseCommand`, `unwrapMessageContent`, `getInteractiveResponse` (extrae el id pulsado de un botón, una fila de lista o un native flow), `buildReplyButtonsMessage`, `buildListMessage`, `buildInteractiveMessage` y `buildNativeFlowResponse` (payloads listos para `sendMessage`). Los helpers puros no requieren conexión; `npm test` usa además la definición protobuf instalada para el fixture AI Rich.
+`getMessageText`, `getAIRichResponse`, `getAIRichResponseText`, `getChatJid`, `getSenderJid`, `resolveSenderJid`, `isGroupMessage`, `isStatusMessage`, `isFromMe`, `jidToNumber`, `parseCommand`, `unwrapMessageContent`, `getInteractiveResponse` (extrae el id pulsado de un botón, una fila de lista o un native flow), `buildReplyButtonsMessage`, `buildListMessage`, `buildInteractiveMessage` y `buildNativeFlowResponse` (payloads listos para `sendMessage`). `resolveSenderJid(msg, lidMapping)` prioriza los JID telefónicos alternativos de la clave del mensaje y luego consulta `lidMapping.getPNForLID()`; si no hay mapeo, conserva el JID original. Los helpers puros no requieren conexión; `npm test` usa además la definición protobuf instalada para el fixture AI Rich.
 
 ### Formatos Rich verificados
 

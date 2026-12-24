@@ -11,6 +11,7 @@ import {
   buildNativeFlowResponse,
   getChatJid,
   getSenderJid,
+  resolveSenderJid,
   isGroupMessage,
   isStatusMessage,
   jidToNumber,
@@ -58,6 +59,73 @@ test('jids y tipos de chat', () => {
   assert.equal(isStatusMessage({ key: { remoteJid: 'status@broadcast' } }), true)
   assert.equal(jidToNumber('34600111222@s.whatsapp.net'), '34600111222')
   assert.equal(jidToNumber('34600111222:5@s.whatsapp.net'), '34600111222')
+})
+
+test('resolveSenderJid prioriza el JID telefónico y elimina el sufijo de dispositivo', async () => {
+  const direct = { key: { remoteJid: '120363@g.us', participant: '34600111222:5@s.whatsapp.net' } }
+  assert.equal(await resolveSenderJid(direct), '34600111222@s.whatsapp.net')
+
+  const alternate = {
+    key: {
+      remoteJid: '120363@g.us',
+      participant: '123456789@lid',
+      participantAlt: '34600111222:7@s.whatsapp.net',
+    },
+  }
+  assert.equal(await resolveSenderJid(alternate), '34600111222@s.whatsapp.net')
+})
+
+test('resolveSenderJid consulta el mapeo LID persistente de Baileys y conserva el LID si falla', async () => {
+  const msg = { key: { remoteJid: '120363@g.us', participant: '123456789@lid' } }
+  let requestedLid = ''
+  const mapped = await resolveSenderJid(msg, {
+    getPNForLID: async (lid) => {
+      requestedLid = lid
+      return '34600111222:9@s.whatsapp.net'
+    },
+  })
+  assert.equal(requestedLid, '123456789@lid')
+  assert.equal(mapped, '34600111222@s.whatsapp.net')
+
+  assert.equal(await resolveSenderJid(msg), '123456789@lid')
+  assert.equal(await resolveSenderJid(msg, { getPNForLID: async () => null }), '123456789@lid')
+  assert.equal(await resolveSenderJid(msg, { getPNForLID: async () => { throw new Error('no mapping') } }), '123456789@lid')
+})
+
+test('CommandRegistry pasa el PN resuelto a comandos y conserva senderJid original', async () => {
+  const registry = new CommandRegistry()
+  let received
+  registry.register('owner', async (ctx) => {
+    received = { sender: ctx.sender, senderJid: ctx.senderJid }
+  })
+  const msg = {
+    key: { remoteJid: '120363@g.us', participant: '123456789@lid' },
+    message: { conversation: '!owner' },
+  }
+  const client = {
+    sock: { signalRepository: { lidMapping: { getPNForLID: async () => '34600111222:3@s.whatsapp.net' } } },
+  }
+
+  assert.equal(await registry.execute({ client, msg }), true)
+  assert.deepEqual(received, { sender: '34600111222@s.whatsapp.net', senderJid: '123456789@lid' })
+})
+
+test('CommandRegistry resuelve el remitente también en respuestas interactivas', async () => {
+  const registry = new CommandRegistry()
+  let received
+  registry.registerInteractive('owner:check', async (ctx) => {
+    received = { sender: ctx.sender, senderJid: ctx.senderJid }
+  })
+  const msg = {
+    key: { remoteJid: '120363@g.us', participant: '123456789@lid' },
+    message: { buttonsResponseMessage: { selectedButtonId: 'owner:check' } },
+  }
+  const client = {
+    sock: { signalRepository: { lidMapping: { getPNForLID: async () => '34600111222@s.whatsapp.net' } } },
+  }
+
+  assert.equal(await registry.execute({ client, msg }), true)
+  assert.deepEqual(received, { sender: '34600111222@s.whatsapp.net', senderJid: '123456789@lid' })
 })
 
 test('parseCommand con prefijo', () => {

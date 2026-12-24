@@ -20,6 +20,7 @@ export {
   buildNativeFlowResponse,
   getChatJid,
   getSenderJid,
+  resolveSenderJid,
   isGroupMessage,
   isStatusMessage,
   isFromMe,

@@ -6,6 +6,7 @@ import {
   buildListMessage,
   getChatJid,
   getSenderJid,
+  resolveSenderJid,
   isGroupMessage,
 } from './message.js'
 
@@ -20,7 +21,8 @@ export { parseCommand }
  *   await ctx.reply('pong')
  * }, { description: 'Responde pong', aliases: ['p'] })
  * ```
- * `ctx` = `{ client, sock, msg, jid, sender, pushName, isGroup, command, args, text, interactive, reply, react, sendReplyButtons, sendList }`
+ * `ctx.sender` usa el JID telefónico resuelto si Baileys tiene el mapeo LID; `ctx.senderJid` conserva el JID original del mensaje.
+ * `ctx` = `{ client, sock, msg, jid, sender, senderJid, pushName, isGroup, command, args, text, interactive, reply, react, sendReplyButtons, sendList }`
  *
  * Respuestas interactivas (botones rápidos, filas de lista, native flow):
  * ```js
@@ -130,13 +132,14 @@ export class CommandRegistry {
   /**
    * Construye el contexto (`ctx`) que reciben los handlers.
    */
-  _buildContext({ client, msg, jid, command = null, args = [], text = '', interactive = null }) {
+  _buildContext({ client, msg, jid, sender = getSenderJid(msg), senderJid = getSenderJid(msg), command = null, args = [], text = '', interactive = null }) {
     return {
       client,
       sock: client?.sock ?? null,
       msg,
       jid,
-      sender: getSenderJid(msg),
+      sender,
+      senderJid,
       pushName: msg?.pushName ?? '',
       isGroup: isGroupMessage(msg),
       command,
@@ -159,11 +162,28 @@ export class CommandRegistry {
   async execute(ctx) {
     const { msg, client } = ctx
     const jid = getChatJid(msg)
+    const senderJid = ctx.senderJid ?? getSenderJid(msg)
+    let resolvedSender = ctx.sender
+    const getContextSender = async () => {
+      if (resolvedSender == null) {
+        const lidMapping = client?.sock?.signalRepository?.lidMapping ?? client?.signalRepository?.lidMapping
+        resolvedSender = await resolveSenderJid(msg, lidMapping)
+      }
+      return resolvedSender
+    }
 
     // 1) Respuesta interactiva (botón, fila de lista o native flow).
     const interactive = getInteractiveResponse(msg?.message)
     if (interactive?.id) {
-      const context = this._buildContext({ client, msg, jid, text: interactive.displayText ?? '', interactive })
+      const context = this._buildContext({
+        client,
+        msg,
+        jid,
+        sender: await getContextSender(),
+        senderJid,
+        text: interactive.displayText ?? '',
+        interactive,
+      })
       const exact = this.interactiveHandlers.get(interactive.id)
       if (exact) {
         await exact(context)
@@ -187,6 +207,8 @@ export class CommandRegistry {
       client,
       msg,
       jid,
+      sender: await getContextSender(),
+      senderJid,
       command: parsed.command,
       args: parsed.args,
       text: parsed.text,

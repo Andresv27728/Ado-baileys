@@ -56,6 +56,54 @@ export function getSenderJid(msg) {
   return msg?.key?.participant ?? msg?.key?.remoteJid ?? ''
 }
 
+function isPhoneJid(value) {
+  const jid = String(value ?? '').trim()
+  if (/^\+?\d{7,15}$/.test(jid)) return true
+  const at = jid.lastIndexOf('@')
+  if (at <= 0) return false
+  return ['s.whatsapp.net', 'c.us', 'hosted'].includes(jid.slice(at + 1).toLowerCase())
+}
+
+function normalizePhoneJid(value) {
+  const jid = String(value ?? '').trim()
+  if (/^\+?\d{7,15}$/.test(jid)) return `${jid.replace(/\D/g, '')}@s.whatsapp.net`
+  const at = jid.lastIndexOf('@')
+  if (at <= 0) return ''
+  const user = jid.slice(0, at).split(':')[0]
+  return user ? `${user}@${jid.slice(at + 1)}` : ''
+}
+
+function isLidJid(value) {
+  const jid = String(value ?? '')
+  const at = jid.lastIndexOf('@')
+  return at > 0 && ['lid', 'hosted.lid'].includes(jid.slice(at + 1).toLowerCase())
+}
+
+/**
+ * Resuelve el remitente a su JID de teléfono cuando Baileys conoce el mapeo LID↔PN.
+ * Si no hay mapeo disponible, conserva el JID original en vez de inventar una identidad.
+ */
+export async function resolveSenderJid(msg, lidMapping = null) {
+  const rawSender = getSenderJid(msg)
+  const key = msg?.key ?? {}
+  const alternates = [
+    key.participantPn,
+    key.participantAlt,
+    key.remoteJidPn,
+    key.remoteJidAlt,
+  ]
+  const phoneJid = [rawSender, ...alternates].find(isPhoneJid)
+  if (phoneJid) return normalizePhoneJid(phoneJid)
+
+  if (!isLidJid(rawSender) || typeof lidMapping?.getPNForLID !== 'function') return rawSender
+  try {
+    const mappedJid = await lidMapping.getPNForLID(rawSender)
+    return isPhoneJid(mappedJid) ? normalizePhoneJid(mappedJid) : rawSender
+  } catch {
+    return rawSender
+  }
+}
+
 export function isGroupMessage(msg) {
   return getChatJid(msg).endsWith('@g.us')
 }
