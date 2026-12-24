@@ -198,18 +198,20 @@ export function buildListMessage({ title, description, buttonText = 'Ver opcione
     throw new TypeError('buildListMessage: hace falta al menos una sección')
   }
   return {
-    title: title ?? '',
-    description: description ?? '',
-    buttonText,
-    ...(footer ? { footer } : {}),
-    sections: sections.map((section) => ({
-      title: section.title ?? '',
-      rows: (section.rows ?? []).map((row) => ({
-        id: String(row.id),
-        title: String(row.title),
-        ...(row.description ? { description: String(row.description) } : {}),
+    list: {
+      title: title ?? '',
+      body: description ?? '',
+      buttonText,
+      ...(footer ? { footer } : {}),
+      sections: sections.map((section) => ({
+        title: section.title ?? '',
+        rows: (section.rows ?? []).map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          ...(row.description ? { description: String(row.description) } : {}),
+        })),
       })),
-    })),
+    },
   }
 }
 

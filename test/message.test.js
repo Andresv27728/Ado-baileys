@@ -137,8 +137,9 @@ test('buildReplyButtonsMessage y buildListMessage arman payloads interactivos', 
     description: 'Opciones',
     sections: [{ title: 'Sección', rows: [{ id: 'r1', title: 'Uno', description: 'Primero' }] }],
   })
-  assert.equal(list.title, 'Elige')
-  assert.deepEqual(list.sections[0].rows[0], { id: 'r1', title: 'Uno', description: 'Primero' })
+  assert.equal(list.list.title, 'Elige')
+  assert.equal(list.list.body, 'Opciones')
+  assert.deepEqual(list.list.sections[0].rows[0], { id: 'r1', title: 'Uno', description: 'Primero' })
   assert.throws(() => buildListMessage({ title: 'x', sections: [] }), TypeError)
 })
 
