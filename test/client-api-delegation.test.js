@@ -8,7 +8,7 @@ const syntheticInvite = { inviteCode: 'not-a-real-code' }
 
 const delegatedMethods = {
   groupMetadata: ['group@g.us'],
-  groupCreate: ['Grupo sintético', ['user@s.whatsapp.net'], { description: 'fixture' }],
+  groupCreate: ['Grupo sintético', ['user@s.whatsapp.net'], { memberShareGroupHistoryMode: 'admin_share' }],
   groupLeave: ['group@g.us'],
   groupUpdateSubject: ['group@g.us', 'Nuevo asunto'],
   groupUpdateDescription: ['group@g.us', 'Descripción nueva'],
@@ -63,7 +63,7 @@ const delegatedMethods = {
   updateGroupsAddPrivacy: ['contacts'],
   updateDefaultDisappearingMode: [604800],
   updateDisableLinkPreviewsPrivacy: [true],
-  updateCallPrivacy: ['contacts'],
+  updateCallPrivacy: ['known'],
   updateMessagesPrivacy: ['contacts'],
 
   fetchBlocklist: [],
@@ -81,7 +81,7 @@ const delegatedMethods = {
   resolveUsername: ['ado_bot', { key: 'synthetic-key' }],
   fetchUsernames: ['user@s.whatsapp.net', 'other@s.whatsapp.net'],
 
-  chatModify: [{ archive: true }, 'chat@s.whatsapp.net'],
+  chatModify: [{ archive: true, lastMessages: [] }, 'chat@s.whatsapp.net'],
   star: ['chat@s.whatsapp.net', [{ id: syntheticMessageKey.id, fromMe: true }], true],
   fetchAccountReachoutTimelock: [],
   fetchNewChatMessageCap: [],
